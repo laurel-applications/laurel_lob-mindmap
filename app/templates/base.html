@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Mind Map{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('views.index') }}">
+      <span class="brand-mark"></span>
+      Mind Map
+    </a>
+    {% block header_extra %}{% endblock %}
+  </header>
+  {% block content %}{% endblock %}
+</body>
+</html>

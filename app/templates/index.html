@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Mind maps · Mind Map{% endblock %}
+{% block content %}
+<main class="page">
+  <section class="card">
+    <h1>Your mind maps</h1>
+    {% if maps %}
+    <ul class="map-list">
+      {% for m in maps %}
+      <li>
+        <a href="{{ url_for('views.editor', map_id=m.id) }}">
+          <span class="map-title">{{ m.title }}</span>
+          <span class="map-meta">{{ m.node_count }} nodes · {{ m.updated_at.strftime('%Y-%m-%d %H:%M') }}</span>
+        </a>
+        <form method="post" action="{{ url_for('views.create_map') }}" class="inline-form"
+              onsubmit="return confirm('Delete this map?')">
+          <input type="hidden" name="title" value="{{ m.title }}">
+          <button class="link-button danger" type="submit" title="Delete map">Delete</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">No maps yet. Create your first one below.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>New map</h2>
+    <form method="post" action="{{ url_for('views.create_map') }}" class="new-map-form">
+      <input type="text" name="title" placeholder="Map title" maxlength="200" required>
+      <button type="submit" class="primary">Create map</button>
+    </form>
+  </section>
+</main>
+{% endblock %}

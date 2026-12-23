@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Map not found · Mind Map{% endblock %}
+{% block content %}
+<main class="page">
+  <section class="card">
+    <h1>Map not found</h1>
+    <p class="empty">Map #{{ map_id }} does not exist (it may have been deleted).</p>
+    <a class="primary button-link" href="{{ url_for('views.index') }}">Back to your maps</a>
+  </section>
+</main>
+{% endblock %}

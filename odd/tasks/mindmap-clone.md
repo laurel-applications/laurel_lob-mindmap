@@ -137,38 +137,39 @@ slices.
 ## Tasks
 
 ### T1 - Foundation, schema and app factory
-- [x] Route: delegated writer (6+ non-trivial files)
-- [ ] `pyproject.toml` (pytest/coverage config), `requirements.txt`, `.gitignore`,
+- [x] Route: delegated writer (6+ non-trivial files) → **implemented inline after the delegated
+      worker was cancelled; parent wrote the files directly**
+- [x] `pyproject.toml` (pytest/coverage config), `requirements.txt`, `.gitignore`,
       `.env.example`
-- [ ] `app/config.py` - env-driven config, SQLite default, MySQL URL support
-- [ ] `app/extensions.py` - shared `db` object
-- [ ] `app/models.py` - `MindMap`, `Node` typed models with cascades
-- [ ] `app/__init__.py` - `create_app()` factory
-- [ ] `tests/conftest.py`, `tests/test_config.py`, `tests/test_models.py`
+- [x] `app/config.py` - env-driven config, SQLite default, MySQL URL support
+- [x] `app/extensions.py` - shared `db` object + SQLite foreign-key pragma
+- [x] `app/models.py` - `MindMap`, `Node` typed models with cascades
+- [x] `app/__init__.py` - `create_app()` factory
+- [x] `tests/conftest.py`, `tests/test_config.py`, `tests/test_models.py`
 
 ### T2 - Business logic, API and layout
-- [ ] Route: delegated writer (5+ non-trivial files)
-- [ ] `app/layout.py` - pure layout functions
-- [ ] `app/services.py` - map/node services, import/export
-- [ ] `app/api.py` - JSON blueprint
-- [ ] `app/views.py` - page routes
-- [ ] `wsgi.py` - entrypoint
-- [ ] `tests/test_layout.py`, `tests/test_api_maps.py`, `tests/test_api_nodes.py`,
-      `tests/test_export_import.py`, `tests/test_pages.py`
+- [x] Route: inline (parent writer, part of the same continuous implementation)
+- [x] `app/layout.py` - pure layout functions
+- [x] `app/services.py` - map/node services, import/export, tree replacement
+- [x] `app/api.py` - JSON blueprint
+- [x] `app/views.py` - page routes
+- [x] `wsgi.py` - entrypoint
+- [x] `tests/test_layout.py`, `tests/test_services.py`, `tests/test_api.py`,
+      `tests/test_pages.py`
 
 ### T3 - Editor UI
-- [ ] Route: delegated writer
-- [ ] `app/templates/base.html`, `index.html`, `editor.html`
-- [ ] `app/static/css/app.css` - white canvas theme
-- [ ] `app/static/js/editor.js` - pan/zoom, render, edit, drag, reparent,
+- [x] Route: inline (parent writer)
+- [x] `app/templates/base.html`, `index.html`, `editor.html`, `missing.html`
+- [x] `app/static/css/app.css` - white canvas theme
+- [x] `app/static/js/editor.js` - pan/zoom, render, edit, drag, reparent,
       collapse, undo/redo, export
-- [ ] Static asset serving verified through the app factory test client
+- [x] Static asset serving verified through the app factory test client
 
 ### T4 - Verification and close-out
-- [ ] Route: inline (parent verification)
-- [ ] Full suite green with coverage >= 90%
-- [ ] App boots; smoke-test API endpoints over HTTP
-- [ ] README with local + MySQL setup instructions
+- [x] Route: inline (parent verification)
+- [x] Full suite green with coverage >= 90%
+- [x] App boots; smoke-test API endpoints over HTTP
+- [x] README with local + MySQL setup instructions
 
 ## Progress
 
@@ -176,14 +177,38 @@ slices.
   venv, Flask 3.1.3, SQLAlchemy 2.1.10, PyMySQL 1.2.4, pytest 9.2.0,
   pytest-cov 7.1.0). RDD (receipt-driven development) is `off` by global
   decision, so no native review candidates are created for these work units.
+- 2026-12-21: implementation completed in one continuous pass (the delegated
+  writer was cancelled mid-flight, so the parent implemented T1-T3 directly).
+  Layout bug found and fixed during the first test run: inner nodes were not
+  centred on their subtree block, and the first root was not anchored at the
+  origin. Both fixed in `app/layout.py`.
+- 2026-12-21: feature closed. Four work-unit commits on `main`
+  (`feat/mindmap-editor` points at the same commit).
 
 ## Verification evidence
 
-- T1: pending
-- T2: pending
-- T3: pending
-- T4: pending
+- T1/T2/T3/T4: `.venv/bin/python -m pytest` -> **101 passed**, coverage
+  **98.51%** on `app/` (gate: `--cov-fail-under=90`). No warnings.
+- `node --check app/static/js/editor.js` -> syntax OK (Node v26.4.0).
+- Live HTTP smoke test (`wsgi.py` on 127.0.0.1:5099, SQLite file):
+  - `POST /api/maps` -> 201 (id=1, node_count=1)
+  - `GET /api/maps/1` -> 200 (1 node, 1 position)
+  - `POST /api/maps/1/nodes` -> 201 (color `#FFE082`, edge `#EF5350`)
+  - layout -> root at `(0, 0)`, child at `(270, 0)`
+  - `PATCH /api/nodes/<id>` collapse -> child + grandchild disappear from
+    `positions`; expanding restores them
+  - `PUT /api/maps/1/tree` -> 200 (tree replaced, title updated)
+  - `GET .../export.opml` -> 200 `text/xml`; `GET .../export.json` -> 200
+  - `POST /api/maps/import` (OPML) -> 201 (2 nodes)
+  - `DELETE /api/maps/1` -> 200
+  - `GET /` -> 200, `GET /static/css/app.css` -> 200, `GET /static/js/editor.js` -> 200
+- Not verified on this host: a live MySQL server (no server available). The
+  MySQL path is covered by config tests only - `DATABASE_URL` is accepted
+  verbatim and the schema uses portable column types.
 
 ## Next step
 
-Run T1 (foundation + schema + app factory).
+Open `http://127.0.0.1:5000` after ``.venv/bin/python wsgi.py`. Next
+increments worth considering: collaboration (Yjs), accounts and share links,
+server-side PNG/PDF rendering.
+

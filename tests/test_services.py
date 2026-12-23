@@ -1,0 +1,343 @@
+import pytest
+
+from app import services
+from app.extensions import db
+from app.models import Node
+
+
+def _root(mind_map):
+    return services.root_node(mind_map)
+
+
+def _children(mind_map, parent):
+    return [n for n in mind_map.nodes if n.parent_id == parent.id]
+
+
+# --------------------------------------------------------------------------- #
+# Maps
+# --------------------------------------------------------------------------- #
+def test_create_map_creates_a_root_node(db_session):
+    mind_map = services.create_map("My map")
+
+    assert mind_map.id is not None
+    assert mind_map.title == "My map"
+    root = _root(mind_map)
+    assert root is not None
+    assert root.text == "Central idea"
+
+
+def test_create_map_falls_back_to_default_title(db_session):
+    assert services.create_map("   ").title == "Untitled map"
+
+
+def test_list_maps_returns_every_map(db_session):
+    first = services.create_map("First")
+    second = services.create_map("Second")
+
+    ids = [m.id for m in services.list_maps()]
+
+    assert first.id in ids
+    assert second.id in ids
+
+
+def test_get_map_and_get_node(db_session, sample_map):
+    assert services.get_map(sample_map.id).id == sample_map.id
+    assert services.get_map(999999) is None
+    assert services.get_node(_root(sample_map).id) is not None
+    assert services.get_node(999999) is None
+
+
+def test_update_map_changes_title_and_viewport(db_session, sample_map):
+    services.update_map(
+        sample_map, {"title": "Renamed", "viewport_zoom": 1.5, "viewport_x": 10}
+    )
+
+    assert sample_map.title == "Renamed"
+    assert sample_map.viewport_zoom == 1.5
+    assert sample_map.viewport_x == 10.0
+
+
+def test_update_map_keeps_the_title_when_blank(db_session, sample_map):
+    services.update_map(sample_map, {"title": "   "})
+
+    assert sample_map.title == "Test map"
+
+
+def test_delete_map_removes_its_nodes(db_session, sample_map):
+    services.delete_map(sample_map)
+
+    assert services.get_map(sample_map.id) is None
+    assert db.session.query(Node).count() == 0
+
+
+# --------------------------------------------------------------------------- #
+# Nodes
+# --------------------------------------------------------------------------- #
+def test_create_node_attaches_to_the_root_by_default(db_session, sample_map):
+    node = services.create_node(sample_map, {"text": "Default child"})
+
+    assert node.parent_id == _root(sample_map).id
+    # The sample map already has one child, so the new node goes after it.
+    assert node.sort_order == 1
+
+
+def test_create_node_uses_the_payload_colors(db_session, sample_map):
+    node = services.create_node(
+        sample_map,
+        {
+            "text": "Colored",
+            "color": "#FF0000",
+            "text_color": "#000000",
+            "edge_color": "#00FF00",
+            "pos_x": 3.0,
+            "pos_y": 4.0,
+        },
+    )
+
+    assert node.color == "#FF0000"
+    assert node.text_color == "#000000"
+    assert node.edge_color == "#00FF00"
+    assert node.pos_x == 3.0
+    assert node.pos_y == 4.0
+
+
+def test_create_node_rejects_an_unknown_parent(db_session, sample_map):
+    with pytest.raises(services.ServiceError):
+        services.create_node(sample_map, {"parent_id": 999999})
+
+
+def test_create_node_rejects_a_parent_from_another_map(db_session, sample_map):
+    other = services.create_map("Other")
+    other_root = _root(other).id
+
+    with pytest.raises(services.ServiceError):
+        services.create_node(sample_map, {"parent_id": other_root})
+
+
+def test_create_node_without_parent_creates_a_new_root(db_session, sample_map):
+    services.delete_node(_root(sample_map))
+
+    node = services.create_node(sample_map, {"text": "New root"})
+
+    assert node.parent_id is None
+
+
+def test_descendant_ids_collects_the_subtree(db_session, sample_map):
+    assert len(services.descendant_ids(_root(sample_map))) == 2
+
+
+def test_node_depths_counts_levels(db_session, sample_map):
+    depths = services.node_depths(sample_map)
+
+    assert sorted(depths.values()) == [0, 1, 2]
+
+
+def test_update_node_changes_every_field(db_session, sample_map):
+    node = _root(sample_map)
+    services.update_node(
+        node,
+        {
+            "text": "Renamed",
+            "color": "#123456",
+            "text_color": "#654321",
+            "edge_color": "#ABCDEF",
+            "collapsed": True,
+            "pos_x": 5.0,
+            "pos_y": -3.0,
+            "sort_order": 7,
+        },
+    )
+
+    assert node.text == "Renamed"
+    assert node.color == "#123456"
+    assert node.text_color == "#654321"
+    assert node.edge_color == "#ABCDEF"
+    assert node.collapsed is True
+    assert node.pos_x == 5.0
+    assert node.pos_y == -3.0
+    assert node.sort_order == 7
+
+
+def test_update_node_keeps_the_text_when_blank(db_session, sample_map):
+    node = _root(sample_map)
+    services.update_node(node, {"text": "   "})
+
+    assert node.text == "Central idea"
+
+
+def test_reparent_moves_a_node(db_session, sample_map):
+    root = _root(sample_map)
+    grandchild = _children(sample_map, _children(sample_map, root)[0])[0]
+
+    services.update_node(grandchild, {"parent_id": root.id})
+
+    assert grandchild.parent_id == root.id
+
+
+def test_reparent_rejects_a_node_as_its_own_parent(db_session, sample_map):
+    root = _root(sample_map)
+
+    with pytest.raises(services.ServiceError):
+        services.update_node(root, {"parent_id": root.id})
+
+
+def test_reparent_rejects_a_cycle(db_session, sample_map):
+    root = _root(sample_map)
+    child = _children(sample_map, root)[0]
+
+    with pytest.raises(services.ServiceError):
+        services.update_node(root, {"parent_id": child.id})
+
+
+def test_reparent_rejects_an_unknown_parent(db_session, sample_map):
+    root = _root(sample_map)
+
+    with pytest.raises(services.ServiceError):
+        services.update_node(root, {"parent_id": 999999})
+
+
+def test_reparent_rejects_detaching_a_non_root_node(db_session, sample_map):
+    root = _root(sample_map)
+    child = _children(sample_map, root)[0]
+
+    with pytest.raises(services.ServiceError):
+        services.update_node(child, {"parent_id": None})
+
+
+def test_detaching_the_root_node_is_a_no_op(db_session, sample_map):
+    root = _root(sample_map)
+
+    services.update_node(root, {"parent_id": None})
+
+    assert root.parent_id is None
+
+
+def test_delete_node_removes_the_whole_subtree(db_session, sample_map):
+    removed = services.delete_node(_root(sample_map))
+
+    assert removed == 3
+    assert db.session.query(Node).count() == 0
+
+
+# --------------------------------------------------------------------------- #
+# Serialisation, import and export
+# --------------------------------------------------------------------------- #
+def test_layout_for_map_and_serialize_map(db_session, sample_map):
+    positions = services.layout_for_map(sample_map)
+    data = services.serialize_map(sample_map)
+
+    assert len(positions) == 3
+    assert len(data["nodes"]) == 3
+    assert len(data["positions"]) == 3
+    assert data["map"]["title"] == "Test map"
+
+
+def test_tree_from_nodes_is_nested(db_session, sample_map):
+    tree = services.tree_from_nodes(sample_map)
+
+    assert tree["title"] == "Test map"
+    assert tree["root"]["text"] == "Central idea"
+    assert tree["root"]["children"][0]["text"] == "Child"
+    assert tree["root"]["children"][0]["children"][0]["text"] == "Grandchild"
+    assert "exported_at" in tree
+
+
+def test_export_opml_and_parse_round_trip(db_session, sample_map):
+    xml = services.export_opml(sample_map)
+    parsed = services.parse_opml(xml)
+
+    assert "<opml" in xml
+    assert parsed["title"] == "Test map"
+    assert parsed["root"]["text"] == "Central idea"
+    assert parsed["root"]["children"][0]["text"] == "Child"
+    assert parsed["root"]["children"][0]["children"][0]["text"] == "Grandchild"
+
+
+def test_parse_opml_rejects_broken_xml(db_session):
+    with pytest.raises(services.ServiceError):
+        services.parse_opml("<not-opml")
+
+
+def test_parse_opml_rejects_a_missing_body(db_session):
+    with pytest.raises(services.ServiceError):
+        services.parse_opml("<opml><head></head></opml>")
+
+
+def test_opml_export_keeps_the_collapsed_flag(db_session, sample_map):
+    services.update_node(_root(sample_map), {"collapsed": True})
+
+    xml = services.export_opml(sample_map)
+
+    assert '_collapsed="true"' in xml
+    assert services.parse_opml(xml)["root"]["collapsed"] is True
+
+
+def test_import_map_from_json(db_session):
+    payload = {
+        "title": "Imported",
+        "root": {"text": "Root", "children": [{"text": "Leaf"}]},
+    }
+
+    mind_map = services.import_map(payload)
+
+    assert mind_map.title == "Imported"
+    assert len(mind_map.nodes) == 2
+
+
+def test_import_map_from_opml(db_session):
+    xml = (
+        "<opml version='2.0'><head><title>OPML map</title></head>"
+        "<body><outline text='Root'><outline text='Child'/></outline></body></opml>"
+    )
+
+    mind_map = services.import_map({"opml": xml})
+
+    assert mind_map.title == "OPML map"
+    assert len(mind_map.nodes) == 2
+
+
+def test_import_map_without_root_creates_a_default_node(db_session):
+    mind_map = services.import_map({"title": "Empty"})
+
+    assert len(mind_map.nodes) == 1
+    assert mind_map.nodes[0].text == "Central idea"
+
+
+def test_import_map_keeps_manual_positions(db_session):
+    payload = {"title": "Pos", "root": {"text": "Root", "pos_x": 12.0, "pos_y": -4.0}}
+
+    mind_map = services.import_map(payload)
+
+    assert mind_map.nodes[0].pos_x == 12.0
+    assert mind_map.nodes[0].pos_y == -4.0
+
+
+def test_replace_map_tree_rebuilds_the_nodes(db_session, sample_map):
+    tree = {"text": "New root", "children": [{"text": "Only child"}]}
+
+    services.replace_map_tree(sample_map, {"title": "Rebuilt", "root": tree})
+
+    assert sample_map.title == "Rebuilt"
+    assert len(sample_map.nodes) == 2
+    assert services.root_node(sample_map).text == "New root"
+
+
+def test_replace_map_tree_without_root_creates_a_default_node(db_session, sample_map):
+    services.replace_map_tree(sample_map, {"root": None})
+
+    assert len(sample_map.nodes) == 1
+
+
+def test_replace_map_tree_rejects_a_non_object_root(db_session, sample_map):
+    with pytest.raises(services.ServiceError):
+        services.replace_map_tree(sample_map, {"root": "not-an-object"})
+
+
+def test_replace_map_tree_rejects_invalid_children(db_session, sample_map):
+    with pytest.raises(services.ServiceError):
+        services.replace_map_tree(sample_map, {"root": {"text": "x", "children": "nope"}})
+
+
+def test_import_map_rejects_a_non_object_root(db_session):
+    with pytest.raises(services.ServiceError):
+        services.import_map({"title": "bad", "root": ["not", "an", "object"]})

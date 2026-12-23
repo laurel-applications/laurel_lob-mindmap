@@ -1,0 +1,392 @@
+"""Business logic for mind maps: maps, nodes, import and export."""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from . import layout as layout_mod
+from .extensions import db
+from .models import MindMap, Node
+
+DEFAULT_NODE_COLOR = "#FFFFFF"
+DEFAULT_TEXT_COLOR = "#1F2933"
+DEFAULT_EDGE_COLOR = "#9AA5B1"
+COLOR_FIELDS = ("color", "text_color", "edge_color")
+
+
+class ServiceError(Exception):
+    """Raised when a service operation is not allowed."""
+
+
+# --------------------------------------------------------------------------- #
+# Maps
+# --------------------------------------------------------------------------- #
+def create_map(title: str = "Untitled map") -> MindMap:
+    title = (title or "").strip() or "Untitled map"
+    mind_map = MindMap(title=title)
+    root = Node(
+        text="Central idea",
+        color=DEFAULT_NODE_COLOR,
+        text_color=DEFAULT_TEXT_COLOR,
+        edge_color=DEFAULT_EDGE_COLOR,
+        sort_order=0,
+    )
+    mind_map.nodes.append(root)
+    db.session.add(mind_map)
+    db.session.commit()
+    return mind_map
+
+
+def list_maps() -> list[MindMap]:
+    return list(db.session.scalars(select(MindMap).order_by(MindMap.updated_at.desc())).all())
+
+
+def get_map(map_id: int) -> MindMap | None:
+    return db.session.get(MindMap, map_id)
+
+
+def update_map(mind_map: MindMap, payload: dict) -> MindMap:
+    if "title" in payload:
+        title = str(payload["title"] or "").strip()
+        mind_map.title = title or mind_map.title
+    for field in ("viewport_x", "viewport_y", "viewport_zoom"):
+        if field in payload and payload[field] is not None:
+            setattr(mind_map, field, float(payload[field]))
+    db.session.commit()
+    return mind_map
+
+
+def delete_map(mind_map: MindMap) -> None:
+    db.session.delete(mind_map)
+    db.session.commit()
+
+
+# --------------------------------------------------------------------------- #
+# Nodes
+# --------------------------------------------------------------------------- #
+def get_node(node_id: int) -> Node | None:
+    return db.session.get(Node, node_id)
+
+
+def root_node(mind_map: MindMap) -> Node | None:
+    for node in mind_map.nodes:
+        if node.parent_id is None:
+            return node
+    return mind_map.nodes[0] if mind_map.nodes else None
+
+
+def create_node(mind_map: MindMap, payload: dict) -> Node:
+    parent_id = payload.get("parent_id")
+    if parent_id is None:
+        # No explicit parent: attach to the root, or start a new root when the
+        # map has no root node yet.
+        parent = root_node(mind_map)
+    else:
+        parent = get_node(int(parent_id))
+        if parent is None or parent.map_id != mind_map.id:
+            raise ServiceError("parent node not found in this map")
+
+    parent_key = parent.id if parent is not None else None
+    siblings = [n for n in mind_map.nodes if n.parent_id == parent_key]
+    sort_order = payload.get("sort_order")
+    if sort_order is None:
+        sort_order = (max((n.sort_order for n in siblings), default=-1)) + 1
+
+    node = Node(
+        map_id=mind_map.id,
+        text=str(payload.get("text") or "New idea").strip() or "New idea",
+        color=str(payload.get("color") or DEFAULT_NODE_COLOR),
+        text_color=str(payload.get("text_color") or DEFAULT_TEXT_COLOR),
+        edge_color=str(payload.get("edge_color") or DEFAULT_EDGE_COLOR),
+        pos_x=float(payload.get("pos_x") or 0.0),
+        pos_y=float(payload.get("pos_y") or 0.0),
+        collapsed=bool(payload.get("collapsed")),
+        sort_order=int(sort_order),
+    )
+    node.parent = parent
+    mind_map.nodes.append(node)
+    db.session.commit()
+    return node
+
+
+def descendant_ids(node: Node) -> list[int]:
+    """Ids of every node below ``node`` (excluding the node itself)."""
+    children: dict[int, list[int]] = defaultdict(list)
+    for candidate in node.map.nodes:
+        if candidate.parent_id is not None:
+            children[candidate.parent_id].append(candidate.id)
+    found: list[int] = []
+    stack = list(children.get(node.id, []))
+    while stack:
+        current = stack.pop()
+        found.append(current)
+        stack.extend(children.get(current, []))
+    return found
+
+
+def update_node(node: Node, payload: dict) -> Node:
+    if "text" in payload:
+        text = str(payload["text"] or "").strip()
+        node.text = text or node.text
+    for field in COLOR_FIELDS:
+        if field in payload and payload[field]:
+            setattr(node, field, str(payload[field]))
+    if "collapsed" in payload:
+        node.collapsed = bool(payload["collapsed"])
+    for field in ("pos_x", "pos_y"):
+        if field in payload and payload[field] is not None:
+            setattr(node, field, float(payload[field]))
+    if "sort_order" in payload and payload["sort_order"] is not None:
+        node.sort_order = int(payload["sort_order"])
+    if "parent_id" in payload:
+        _apply_reparent(node, payload["parent_id"])
+    db.session.commit()
+    return node
+
+
+def _apply_reparent(node: Node, parent_id) -> None:
+    if parent_id is None:
+        if node.parent_id is not None:
+            raise ServiceError("only the root node can be detached")
+        return
+    parent = get_node(int(parent_id))
+    if parent is None or parent.map_id != node.map_id:
+        raise ServiceError("parent node not found in this map")
+    if parent.id == node.id:
+        raise ServiceError("a node cannot be its own parent")
+    if parent.id in descendant_ids(node):
+        raise ServiceError("a node cannot be moved into its own subtree")
+    node.parent = parent
+
+
+def node_depths(mind_map: MindMap) -> dict[int, int]:
+    """Depth of every node of a map (root = 0)."""
+    by_parent: dict[int | None, list[Node]] = defaultdict(list)
+    for node in mind_map.nodes:
+        by_parent[node.parent_id].append(node)
+    depths: dict[int, int] = {}
+
+    def walk(node: Node, depth: int) -> None:
+        depths[node.id] = depth
+        for child in by_parent.get(node.id, []):
+            walk(child, depth + 1)
+
+    for root in by_parent.get(None, []):
+        walk(root, 0)
+    for node in mind_map.nodes:
+        depths.setdefault(node.id, 0)
+    return depths
+
+
+def delete_node(node: Node) -> int:
+    """Delete a node and its whole subtree. Returns the number of removed nodes."""
+    descendants = set(descendant_ids(node))
+    victims = [node] + [n for n in node.map.nodes if n.id in descendants]
+    depths = node_depths(node.map)
+    # Deepest first: every child is already gone when its parent is deleted.
+    victims.sort(key=lambda n: depths.get(n.id, 0), reverse=True)
+    for victim in victims:
+        db.session.delete(victim)
+    db.session.commit()
+    return len(victims)
+
+
+# --------------------------------------------------------------------------- #
+# Serialisation
+# --------------------------------------------------------------------------- #
+def layout_for_map(mind_map: MindMap) -> dict[int, tuple[float, float]]:
+    nodes = [
+        {
+            "id": n.id,
+            "parent_id": n.parent_id,
+            "sort_order": n.sort_order,
+            "pos_x": n.pos_x,
+            "pos_y": n.pos_y,
+            "collapsed": n.collapsed,
+        }
+        for n in mind_map.nodes
+    ]
+    return layout_mod.layout_tree(nodes)
+
+
+def serialize_map(mind_map: MindMap) -> dict:
+    return {
+        "map": mind_map.to_dict(),
+        "nodes": [n.to_dict() for n in mind_map.nodes],
+        "positions": {
+            str(node_id): {"x": pos[0], "y": pos[1]}
+            for node_id, pos in layout_for_map(mind_map).items()
+        },
+    }
+
+
+def tree_from_nodes(mind_map: MindMap) -> dict:
+    """Nested representation of the map, used by export and import."""
+    by_parent: dict[int | None, list[Node]] = defaultdict(list)
+    for node in mind_map.nodes:
+        by_parent[node.parent_id].append(node)
+    for bucket in by_parent.values():
+        bucket.sort(key=lambda n: (n.sort_order, n.id))
+
+    def build(node: Node) -> dict:
+        return {
+            "text": node.text,
+            "color": node.color,
+            "text_color": node.text_color,
+            "edge_color": node.edge_color,
+            "collapsed": node.collapsed,
+            "pos_x": node.pos_x,
+            "pos_y": node.pos_y,
+            "sort_order": node.sort_order,
+            "children": [build(child) for child in by_parent.get(node.id, [])],
+        }
+
+    roots = by_parent.get(None, [])
+    return {
+        "title": mind_map.title,
+        "root": build(roots[0]) if roots else None,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _outline(node: dict) -> ET.Element:
+    outline = ET.Element(
+        "outline",
+        {
+            "text": node.get("text", ""),
+            "_color": node.get("color", DEFAULT_NODE_COLOR),
+            "_textColor": node.get("text_color", DEFAULT_TEXT_COLOR),
+            "_edgeColor": node.get("edge_color", DEFAULT_EDGE_COLOR),
+        },
+    )
+    if node.get("collapsed"):
+        outline.set("_collapsed", "true")
+    for child in node.get("children", []):
+        outline.append(_outline(child))
+    return outline
+
+
+def export_opml(mind_map: MindMap) -> str:
+    opml = ET.Element("opml", {"version": "2.0"})
+    head = ET.SubElement(opml, "head")
+    ET.SubElement(head, "title").text = mind_map.title
+    body = ET.SubElement(opml, "body")
+    tree = tree_from_nodes(mind_map)
+    if tree["root"]:
+        body.append(_outline(tree["root"]))
+    return ET.tostring(opml, encoding="unicode", xml_declaration=True)
+
+
+def _outline_to_dict(outline: ET.Element) -> dict:
+    return {
+        "text": outline.get("text", ""),
+        "color": outline.get("_color", DEFAULT_NODE_COLOR),
+        "text_color": outline.get("_textColor", DEFAULT_TEXT_COLOR),
+        "edge_color": outline.get("_edgeColor", DEFAULT_EDGE_COLOR),
+        "collapsed": outline.get("_collapsed", "false") == "true",
+        "children": [_outline_to_dict(child) for child in outline.findall("outline")],
+    }
+
+
+def parse_opml(xml_text: str) -> dict:
+    """Parse an OPML document into ``{"title": str, "root": dict | None}``."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:  # pragma: no cover - exercised through the API
+        raise ServiceError(f"invalid OPML: {exc}") from exc
+    body = root.find("body")
+    if body is None:
+        raise ServiceError("invalid OPML: missing <body>")
+    title_el = root.find("head/title")
+    title = (title_el.text or "Untitled map") if title_el is not None else "Untitled map"
+    outlines = body.findall("outline")
+    root_node = _outline_to_dict(outlines[0]) if outlines else None
+    return {"title": title, "root": root_node}
+
+
+def import_map(payload: dict) -> MindMap:
+    """Create a map from an exported JSON payload or an OPML string."""
+    if "opml" in payload:
+        parsed = parse_opml(str(payload["opml"]))
+    else:
+        parsed = {
+            "title": str(payload.get("title") or "Untitled map"),
+            "root": payload.get("root"),
+        }
+    root_data = parsed.get("root")
+    if root_data is not None and not isinstance(root_data, dict):
+        raise ServiceError("root must be an object")
+    mind_map = MindMap(title=str(parsed.get("title") or "Untitled map").strip() or "Untitled map")
+    db.session.add(mind_map)
+    db.session.flush()
+
+    if root_data:
+        root = _build_node_tree(mind_map, root_data, None)
+        mind_map.nodes.append(root)
+    else:
+        mind_map.nodes.append(
+            Node(text="Central idea", color=DEFAULT_NODE_COLOR,
+                 text_color=DEFAULT_TEXT_COLOR, edge_color=DEFAULT_EDGE_COLOR, sort_order=0)
+        )
+    db.session.commit()
+    return mind_map
+
+
+def _build_node_tree(mind_map: MindMap, data: dict, parent: Node | None) -> Node:
+    if not isinstance(data, dict):
+        raise ServiceError("every node must be an object")
+    children = data.get("children") or []
+    if not isinstance(children, list):
+        raise ServiceError("children must be a list")
+    node = Node(
+        map_id=mind_map.id,
+        text=str(data.get("text") or "New idea"),
+        color=str(data.get("color") or DEFAULT_NODE_COLOR),
+        text_color=str(data.get("text_color") or DEFAULT_TEXT_COLOR),
+        edge_color=str(data.get("edge_color") or DEFAULT_EDGE_COLOR),
+        collapsed=bool(data.get("collapsed")),
+        pos_x=float(data.get("pos_x") or 0.0),
+        pos_y=float(data.get("pos_y") or 0.0),
+        sort_order=int(data.get("sort_order") or 0),
+    )
+    node.parent = parent
+    mind_map.nodes.append(node)
+    for index, child in enumerate(data.get("children", []) or []):
+        child_node = _build_node_tree(mind_map, child, node)
+        child_node.sort_order = index
+    return node
+
+
+def replace_map_tree(mind_map: MindMap, payload: dict) -> MindMap:
+    """Replace the whole node tree of a map with the given nested payload."""
+    title = str(payload.get("title") or "").strip()
+    if title:
+        mind_map.title = title
+
+    depths = node_depths(mind_map)
+    victims = sorted(mind_map.nodes, key=lambda n: depths.get(n.id, 0), reverse=True)
+    for victim in victims:
+        db.session.delete(victim)
+    db.session.flush()
+
+    root_data = payload.get("root")
+    if root_data is not None and not isinstance(root_data, dict):
+        raise ServiceError("root must be an object")
+    if root_data:
+        mind_map.nodes.append(_build_node_tree(mind_map, root_data, None))
+    else:
+        mind_map.nodes.append(
+            Node(
+                text="Central idea",
+                color=DEFAULT_NODE_COLOR,
+                text_color=DEFAULT_TEXT_COLOR,
+                edge_color=DEFAULT_EDGE_COLOR,
+                sort_order=0,
+            )
+        )
+    db.session.commit()
+    return mind_map

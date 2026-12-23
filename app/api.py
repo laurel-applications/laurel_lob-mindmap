@@ -1,0 +1,144 @@
+"""JSON API blueprint."""
+
+from __future__ import annotations
+
+from flask import Blueprint, jsonify, request
+
+from . import services
+from .services import ServiceError
+
+bp = Blueprint("api", __name__, url_prefix="/api")
+
+
+def _payload() -> dict:
+    return request.get_json(silent=True) or {}
+
+
+def _not_found(what: str):
+    return jsonify({"error": f"{what} not found"}), 404
+
+
+@bp.get("/maps")
+def list_maps():
+    return jsonify({"maps": [m.to_dict() for m in services.list_maps()]})
+
+
+@bp.post("/maps")
+def create_map():
+    mind_map = services.create_map(_payload().get("title", "Untitled map"))
+    return jsonify(mind_map.to_dict()), 201
+
+
+@bp.get("/maps/<int:map_id>")
+def get_map(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    return jsonify(services.serialize_map(mind_map))
+
+
+@bp.patch("/maps/<int:map_id>")
+def update_map(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    try:
+        services.update_map(mind_map, _payload())
+    except (TypeError, ValueError):
+        return jsonify({"error": "invalid payload"}), 400
+    return jsonify(mind_map.to_dict())
+
+
+@bp.delete("/maps/<int:map_id>")
+def delete_map(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    services.delete_map(mind_map)
+    return jsonify({"deleted": True})
+
+
+@bp.post("/maps/<int:map_id>/nodes")
+def create_node(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    try:
+        node = services.create_node(mind_map, _payload())
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(node.to_dict()), 201
+
+
+@bp.patch("/nodes/<int:node_id>")
+def update_node(node_id: int):
+    node = services.get_node(node_id)
+    if node is None:
+        return _not_found("node")
+    try:
+        services.update_node(node, _payload())
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except (TypeError, ValueError):
+        return jsonify({"error": "invalid payload"}), 400
+    return jsonify(node.to_dict())
+
+
+@bp.delete("/nodes/<int:node_id>")
+def delete_node(node_id: int):
+    node = services.get_node(node_id)
+    if node is None:
+        return _not_found("node")
+    removed = services.delete_node(node)
+    return jsonify({"deleted": True, "removed": removed})
+
+
+@bp.post("/maps/<int:map_id>/relayout")
+def relayout(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    positions = services.layout_for_map(mind_map)
+    return jsonify(
+        {"positions": {str(k): {"x": v[0], "y": v[1]} for k, v in positions.items()}}
+    )
+
+
+@bp.put("/maps/<int:map_id>/tree")
+def replace_tree(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    try:
+        services.replace_map_tree(mind_map, _payload())
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except (TypeError, ValueError):
+        return jsonify({"error": "invalid payload"}), 400
+    return jsonify(services.serialize_map(mind_map))
+
+
+@bp.get("/maps/<int:map_id>/export.json")
+def export_json(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    return jsonify(services.tree_from_nodes(mind_map))
+
+
+@bp.get("/maps/<int:map_id>/export.opml")
+def export_opml(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    return services.export_opml(mind_map), 200, {"Content-Type": "text/xml; charset=utf-8"}
+
+
+@bp.post("/maps/import")
+def import_map():
+    payload = _payload()
+    try:
+        mind_map = services.import_map(payload)
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(services.serialize_map(mind_map)), 201

@@ -16,8 +16,10 @@ deploy it.
 | Area | What you get |
 | --- | --- |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
+| Balanced layout | The central topic sits in the **middle** and the branches spread to **both sides**, balanced by how heavy each branch is |
+| Two sided branches | Drag a branch across the centre and it moves to the other side; the tree re-balances around it |
 | Free placement | Drag any node and it is **pinned exactly where you drop it** - the whole branch follows it, connectors included, and the position survives a reload |
-| Restructure | Drag a **second level** node to the left of its parent and it becomes the new root; the old root becomes its child and keeps its branches |
+| Make centre | Promote the selected branch to be the new central topic |
 | Automatic colours | Every node gets a pastel fill and a **matching coloured connector** - automatically, never by hand. Changing a node fill re-derives its line colour |
 | Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
@@ -156,6 +158,11 @@ odd/tasks/         feature document with the task breakdown
 - **Restructuring is limited to the second level.** Only a direct child of the
   root may become the new root (`POST /api/nodes/<id>/flip`). Deeper levels
   keep their hierarchy, because inverting them would scramble the map.
+- **The layout is a balanced mind map.** The central topic is at the origin,
+  its branches are distributed left and right by subtree weight, and the left
+  side is mirrored. Every branch stores the side it belongs to (`nodes.side`),
+  so a branch the user moved to the left stays there; `Auto-arrange` tidies
+  the tree again without losing that choice.
 - **The theme re-tunes the nodes.** Colours travel as CSS variables
   (`--node-fill`, `--node-text`) and the dark theme re-mixes them, so a pastel
   card becomes a deep tinted card instead of a white slab on a dark canvas.

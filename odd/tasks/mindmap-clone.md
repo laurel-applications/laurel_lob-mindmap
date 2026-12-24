@@ -292,6 +292,37 @@ for the second level of nodes".
 | Old root becomes its child, branches kept | yes |
 | Third level node dragged left | **no flip**, it is pinned instead |
 
+## Iteration 5 - balanced mind map with branches on both sides
+
+Reported: "when it goes from the right side to the left side it organises
+badly, the arrange button organises well but on both sides, right and left,
+not only to the right, according to which way the child node leans, and
+organise the whole tree well".
+
+- [x] **Balanced layout.** The central topic is now in the middle of the
+      canvas and its branches spread to **both** sides, balanced by subtree
+      weight. The left side is mirrored.
+- [x] **Side memory.** `nodes.side` (-1 / 0 / +1) stores the side of every
+      branch, so a branch moved to the left stays there and `Auto-arrange`
+      keeps that choice while tidying the rest.
+- [x] **Lean rule.** A branch with no explicit side follows the way it leans:
+      a pinned branch left of the centre belongs to the left side.
+- [x] **Crossing the centre moves the branch.** Dragging a branch across the
+      centre switches its side and the tree re-balances around it. The status
+      bar says "Release to move *branch* to the left side".
+- [x] **Make centre.** The old "promote to root" gesture moved to a toolbar
+      button, because with a centred topic "left of the centre" now means
+      "left branch" (the MindMeister behaviour).
+
+### Verified in a headless browser
+
+| Check | Result |
+| --- | --- |
+| Branches distributed on both sides | 2 left / 2 right |
+| Branch dragged across the centre | moves to the other side, `side` stored |
+| Auto-arrange | keeps the chosen sides, tree tidy on both sides |
+| Central topic position | (0, 0) |
+
 ## Verification evidence
 
 - T1/T2/T3/T4: `.venv/bin/python -m pytest` -> **101 passed**, coverage

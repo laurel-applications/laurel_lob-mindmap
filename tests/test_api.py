@@ -82,6 +82,25 @@ def test_relayout_unknown_map_returns_404(client):
     assert client.post("/api/maps/4242/relayout").status_code == 404
 
 
+def test_arrange_releases_pinned_nodes(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+    client.patch(
+        f"/api/nodes/{root_id}", json={"pos_x": 120.0, "pos_y": 30.0, "pinned": True}
+    )
+
+    response = client.post(f"/api/maps/{sample_map.id}/arrange")
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    root = [n for n in payload["nodes"] if n["id"] == root_id][0]
+    assert root["pinned"] is False
+    assert payload["positions"][str(root_id)]["x"] == 0.0
+
+
+def test_arrange_on_an_unknown_map_returns_404(client):
+    assert client.post("/api/maps/4242/arrange").status_code == 404
+
+
 # --------------------------------------------------------------------------- #
 # Nodes
 # --------------------------------------------------------------------------- #

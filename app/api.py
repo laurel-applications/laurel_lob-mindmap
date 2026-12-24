@@ -113,6 +113,15 @@ def delete_node(node_id: int):
     return jsonify(payload)
 
 
+@bp.post("/maps/<int:map_id>/arrange")
+def arrange(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    services.auto_arrange(mind_map)
+    return jsonify(services.serialize_map(mind_map))
+
+
 @bp.post("/maps/<int:map_id>/relayout")
 def relayout(map_id: int):
     mind_map = services.get_map(map_id)

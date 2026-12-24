@@ -77,17 +77,28 @@
     return text.length > max ? text.slice(0, max - 1) + "…" : text;
   }
 
-  function shade(hex, amount) {
-    var value = (hex || "#ffffff").replace("#", "");
-    if (value.length === 3) {
-      value = value[0] + value[0] + value[1] + value[1] + value[2] + value[2];
+  /* ------------------------------------------------------------------ */
+  /* theme                                                              */
+  /* ------------------------------------------------------------------ */
+
+  var THEME_KEY = "mindmap-theme";
+
+  function currentTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  }
+
+  function setTheme(theme) {
+    if (theme === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
     }
-    var num = parseInt(value, 16);
-    if (isNaN(num)) { return "#000000"; }
-    var r = clamp((num >> 16) + amount, 0, 255);
-    var g = clamp(((num >> 8) & 255) + amount, 0, 255);
-    var b = clamp((num & 255) + amount, 0, 255);
-    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* private mode */ }
+    var button = document.getElementById("btn-theme");
+    if (button) {
+      button.textContent = theme === "dark" ? "Light" : "Dark";
+      button.classList.toggle("active", theme === "dark");
+    }
   }
 
   function setStatus(message) { if (statusEl) { statusEl.textContent = message; } }
@@ -95,6 +106,9 @@
   function updateStatus() {
     if (!statusEl) { return; }
     var parts = [state.nodes.size + " nodes", "zoom " + Math.round(state.viewport.z * 100) + "%"];
+    var pinned = 0;
+    state.nodes.forEach(function (node) { if (node.pinned) { pinned++; } });
+    if (pinned) { parts.push(pinned + " pinned"); }
     if (state.selected.size) { parts.push(state.selected.size + " selected"); }
     if (state.undo.length) { parts.push("undo " + state.undo.length); }
     statusEl.textContent = parts.join("  ·  ");
@@ -226,12 +240,11 @@
       applyNodeTransform(entry, pos);
     }
     if (last.fill !== node.color) {
-      entry.rect.setAttribute("fill", node.color);
-      entry.rect.setAttribute("stroke", shade(node.color, -26));
+      entry.g.style.setProperty("--node-fill", node.color);
       last.fill = node.color;
     }
     if (last.textColor !== node.text_color) {
-      entry.text.setAttribute("fill", node.text_color);
+      entry.g.style.setProperty("--node-text", node.text_color);
       last.textColor = node.text_color;
     }
     var label = truncate(node.text, 22);
@@ -579,7 +592,11 @@
   }
 
   function beginDrag(event, id) {
-    var ids = [id].concat(descendantIds(id));
+    // Pinned descendants stay where the user put them; the rest follows.
+    var ids = [id].concat(descendantIds(id).filter(function (childId) {
+      var child = state.nodes.get(childId);
+      return child && !child.pinned;
+    }));
     var origins = new Map();
     ids.forEach(function (nodeId) {
       var pos = state.positions.get(nodeId);
@@ -662,17 +679,16 @@
       }
     }
 
-    // One request for the whole dragged branch.
-    var items = current.ids.map(function (id) {
-      var node = state.nodes.get(id);
-      return {
-        id: id,
-        pos_x: (node && node.pos_x ? node.pos_x : 0) + dx,
-        pos_y: (node && node.pos_y ? node.pos_y : 0) + dy
-      };
-    });
+    // One request for the whole dragged branch: the node is pinned at the
+    // exact spot it was dropped, its unpinned descendants follow it.
+    var pos = state.positions.get(current.id);
+    if (!pos) { return; }
     pushHistory();
-    mutate("PATCH", "/api/maps/" + MAP_ID + "/nodes/positions", { items: items });
+    mutate("PATCH", "/api/nodes/" + current.id, {
+      pos_x: pos.x,
+      pos_y: pos.y,
+      pinned: true
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -843,6 +859,34 @@
   /* export                                                             */
   /* ------------------------------------------------------------------ */
 
+  // The stylesheet does not travel with an exported SVG, so the resolved
+  // colours are written into the clone as plain attributes.
+  function resolveExportStyles(clone) {
+    var liveNodes = document.querySelectorAll("#layer-nodes > g.node");
+    var cloneNodes = clone.querySelectorAll("#layer-nodes > g.node");
+    for (var index = 0; index < cloneNodes.length; index++) {
+      var live = liveNodes[index];
+      var target = cloneNodes[index];
+      if (!live || !target) { continue; }
+      var liveRect = live.querySelector("rect");
+      var cloneRect = target.querySelector("rect");
+      if (liveRect && cloneRect) {
+        var rectStyle = window.getComputedStyle(liveRect);
+        cloneRect.setAttribute("fill", rectStyle.fill);
+        cloneRect.setAttribute("stroke", rectStyle.stroke);
+        cloneRect.setAttribute("stroke-width", rectStyle.strokeWidth);
+      }
+      var liveText = live.querySelector("text");
+      var cloneText = target.querySelector("text");
+      if (liveText && cloneText) {
+        var textStyle = window.getComputedStyle(liveText);
+        cloneText.setAttribute("fill", textStyle.fill);
+        cloneText.setAttribute("font-size", textStyle.fontSize);
+        cloneText.setAttribute("font-family", textStyle.fontFamily);
+      }
+    }
+  }
+
   function download(href, filename) {
     var link = document.createElement("a");
     link.href = href;
@@ -872,6 +916,7 @@
     }
     var background = svgEl("rect", { "x": 0, "y": 0, "width": width, "height": height, "fill": "#ffffff" });
     clone.insertBefore(background, clone.firstChild);
+    resolveExportStyles(clone);
 
     var xml = new XMLSerializer().serializeToString(clone);
     var blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
@@ -906,12 +951,38 @@
     if (element) { element.addEventListener("click", handler); }
   }
 
+  var SWATCH_COLORS = [
+    "#e8f0fe", "#e6f4ea", "#fef7e0", "#fce8e6", "#f3e8fd",
+    "#e0f2f1", "#fce4ec", "#e8eaf6", "#fff3e0", "#e0f7fa"
+  ];
+
+  function buildSwatches() {
+    var container = document.getElementById("swatches");
+    if (!container) { return; }
+    SWATCH_COLORS.forEach(function (color) {
+      var button = document.createElement("button");
+      button.className = "swatch";
+      button.style.background = color;
+      button.title = color;
+      button.setAttribute("type", "button");
+      button.addEventListener("click", function () { applyColor("color", color); });
+      container.appendChild(button);
+    });
+  }
+
   on("btn-child", addChild);
   on("btn-sibling", addSibling);
   on("btn-delete", deleteSelected);
   on("btn-collapse", toggleCollapse);
   on("btn-undo", undo);
   on("btn-redo", redo);
+  on("btn-arrange", function () {
+    pushHistory();
+    mutate("POST", "/api/maps/" + MAP_ID + "/arrange");
+  });
+  on("btn-theme", function () {
+    setTheme(currentTheme() === "dark" ? "light" : "dark");
+  });
   on("btn-zoom-in", function () {
     var rect = svg.getBoundingClientRect();
     zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1.2);
@@ -983,5 +1054,7 @@
     api: api
   };
 
+  buildSwatches();
+  setTheme(currentTheme());
   load().catch(function (err) { setStatus("Could not load map: " + err.message); });
 })();

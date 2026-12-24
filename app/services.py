@@ -127,7 +127,7 @@ def create_node(mind_map: MindMap, payload: dict) -> Node:
 
 
 def update_positions(mind_map: MindMap, items) -> list[Node]:
-    """Apply a batch of manual position offsets (used after a drag)."""
+    """Apply a batch of manual positions (used after a drag)."""
     updated: list[Node] = []
     for item in items or []:
         if not isinstance(item, dict) or "id" not in item:
@@ -139,9 +139,21 @@ def update_positions(mind_map: MindMap, items) -> list[Node]:
             node.pos_x = float(item["pos_x"])
         if item.get("pos_y") is not None:
             node.pos_y = float(item["pos_y"])
+        if "pinned" in item:
+            node.pinned = bool(item["pinned"])
         updated.append(node)
     db.session.commit()
     return updated
+
+
+def auto_arrange(mind_map: MindMap) -> MindMap:
+    """Release every pinned node and let the automatic layout take over again."""
+    for node in mind_map.nodes:
+        node.pinned = False
+        node.pos_x = 0.0
+        node.pos_y = 0.0
+    db.session.commit()
+    return mind_map
 
 
 def descendant_ids(node: Node) -> list[int]:
@@ -173,6 +185,8 @@ def update_node(node: Node, payload: dict) -> Node:
             setattr(node, field, str(payload[field]))
     if "collapsed" in payload:
         node.collapsed = bool(payload["collapsed"])
+    if "pinned" in payload:
+        node.pinned = bool(payload["pinned"])
     for field in ("pos_x", "pos_y"):
         if field in payload and payload[field] is not None:
             setattr(node, field, float(payload[field]))
@@ -242,6 +256,7 @@ def layout_for_map(mind_map: MindMap) -> dict[int, tuple[float, float]]:
             "sort_order": n.sort_order,
             "pos_x": n.pos_x,
             "pos_y": n.pos_y,
+            "pinned": n.pinned,
             "collapsed": n.collapsed,
         }
         for n in mind_map.nodes

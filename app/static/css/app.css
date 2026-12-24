@@ -1,13 +1,27 @@
 :root {
   --bg: #ffffff;
   --surface: #f7f8fa;
+  --surface-2: #eef1f5;
   --border: #e2e6ea;
   --text: #1f2933;
   --muted: #6b7684;
   --accent: #2563eb;
   --danger: #d64545;
-  --node-w: 180;
-  --node-h: 56;
+  --canvas: #ffffff;
+  --shadow: rgba(31, 41, 51, 0.14);
+}
+
+[data-theme="dark"] {
+  --bg: #0b1220;
+  --surface: #141d2e;
+  --surface-2: #1c2739;
+  --border: #273349;
+  --text: #e6edf6;
+  --muted: #90a2bb;
+  --accent: #5b9dff;
+  --danger: #ff7a7a;
+  --canvas: #0b1220;
+  --shadow: rgba(0, 0, 0, 0.45);
 }
 
 * { box-sizing: border-box; }
@@ -20,6 +34,7 @@ html, body {
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-size: 14px;
+  transition: background-color 160ms ease, color 160ms ease;
 }
 
 a { color: var(--accent); text-decoration: none; }
@@ -106,6 +121,8 @@ a:hover { text-decoration: underline; }
 .new-map-form input[type="text"] {
   flex: 1;
   padding: 9px 12px;
+  background: var(--bg);
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 14px;
@@ -129,61 +146,12 @@ button.primary:hover { filter: brightness(1.07); }
   height: calc(100vh - 52px);
 }
 
-.toolbar {
-  width: 232px;
-  flex: 0 0 232px;
-  border-right: 1px solid var(--border);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow-y: auto;
-}
-
-.tool-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.tool {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 7px;
-  padding: 8px 12px;
-  min-height: 36px;
-  font-size: 13px;
-  cursor: pointer;
-  color: var(--text);
-  touch-action: manipulation;
-}
-.tool:hover { background: #eef1f5; }
-.tool.danger { color: var(--danger); }
-.tool[disabled] { opacity: 0.45; cursor: default; }
-
-.tool-color {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.tool-color input[type="color"] {
-  width: 28px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: none;
-  cursor: pointer;
-}
-
 .canvas-wrap {
   position: relative;
   flex: 1;
+  order: 1;
   overflow: hidden;
-  background: var(--bg); /* white canvas */
+  background: var(--canvas);
 }
 
 #canvas {
@@ -203,30 +171,14 @@ button.primary:hover { filter: brightness(1.07); }
 }
 
 #canvas.grid {
-  background-image: radial-gradient(#e6eaee 1px, transparent 1px);
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 12%, transparent) 1px, transparent 1px);
   background-size: 24px 24px;
 }
 
-.node {
-  transition: transform 170ms cubic-bezier(0.22, 0.8, 0.3, 1);
-}
-#canvas.dragging .node {
-  transition: none; /* no lag while the pointer drives the node */
-}
-/* Promote the dragged node to its own layer: the repaint stays local and
-   cheap. Filters (drop-shadow) are deliberately avoided, they cost ~10 ms
-   per frame on a canvas this size. */
-.node.dragging-node {
-  will-change: transform;
-}
-.node.dragging-node rect {
-  stroke-width: 3;
-  stroke: #2563eb;
-}
-
+/* Node colours travel as CSS variables so the theme can re-tone them. */
 .node rect {
-  fill: #ffffff;
-  stroke: #c9d1d9;
+  fill: var(--node-fill, #ffffff);
+  stroke: color-mix(in srgb, var(--node-fill, #ffffff) 68%, #1b2434);
   stroke-width: 2;
   rx: 10;
 }
@@ -235,10 +187,19 @@ button.primary:hover { filter: brightness(1.07); }
   font-size: 13px;
   text-anchor: middle;
   dominant-baseline: middle;
+  fill: var(--node-text, #1f2933);
   pointer-events: none;
   user-select: none;
 }
 .node.collapsed text { font-weight: 600; }
+
+[data-theme="dark"] .node rect {
+  fill: color-mix(in srgb, var(--node-fill, #ffffff) 26%, #0d1526);
+  stroke: color-mix(in srgb, var(--node-fill, #ffffff) 48%, #23304a);
+}
+[data-theme="dark"] .node text {
+  fill: color-mix(in srgb, var(--node-text, #1f2933) 10%, #f2f6fb);
+}
 
 .badge {
   font-size: 10px;
@@ -258,11 +219,13 @@ button.primary:hover { filter: brightness(1.07); }
   z-index: 5;
   font-size: 13px;
   padding: 4px 8px;
+  background: var(--bg);
+  color: var(--text);
   border: 1px solid var(--accent);
   border-radius: 8px;
   text-align: center;
   min-width: 120px;
-  box-shadow: 0 4px 14px rgba(31, 41, 51, 0.14);
+  box-shadow: 0 4px 14px var(--shadow);
 }
 
 .statusbar {
@@ -279,7 +242,110 @@ button.primary:hover { filter: brightness(1.07); }
   gap: 18px;
 }
 
+/* ---------- toolbar (right side) ---------- */
+.toolbar {
+  width: 236px;
+  flex: 0 0 236px;
+  order: 2;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  padding: 14px 14px 24px;
+  overflow-y: auto;
+}
+
+.tool-section {
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.tool-section:last-child { border-bottom: none; margin-bottom: 0; }
+
+.tool-section h3 {
+  margin: 0 0 9px;
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.tool-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.tool {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 7px;
+  padding: 8px 12px;
+  min-height: 36px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text);
+  touch-action: manipulation;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.tool:hover { background: var(--surface-2); }
+.tool.danger { color: var(--danger); }
+.tool.wide { width: 100%; }
+.tool[disabled] { opacity: 0.45; cursor: default; }
+.tool.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.tool-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tool-color input[type="color"] {
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.swatch {
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 120ms ease;
+}
+.swatch:hover { transform: scale(1.08); }
+.swatch.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.tool-hint {
+  margin: 9px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .toolbar { width: 190px; flex-basis: 190px; }
+}
+
 @media print {
   .toolbar, .statusbar, .topbar { display: none !important; }
   .editor { height: auto; }
+  .canvas-wrap { order: 1; }
 }

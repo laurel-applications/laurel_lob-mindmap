@@ -76,6 +76,7 @@ class Node(db.Model):
     edge_color: Mapped[str] = mapped_column(String(32), nullable=False, default="#9AA5B1")
     pos_x: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     pos_y: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     collapsed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
@@ -104,6 +105,7 @@ class Node(db.Model):
             "edge_color": self.edge_color,
             "pos_x": self.pos_x,
             "pos_y": self.pos_y,
+            "pinned": self.pinned,
             "collapsed": self.collapsed,
             "sort_order": self.sort_order,
         }

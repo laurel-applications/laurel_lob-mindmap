@@ -5,36 +5,6 @@
 {% endblock %}
 {% block content %}
 <main class="editor" id="editor" data-map-id="{{ mind_map.id }}">
-  <aside class="toolbar" id="toolbar">
-    <div class="tool-group">
-      <button class="tool" id="btn-child" title="Add child (Tab)">Child</button>
-      <button class="tool" id="btn-sibling" title="Add sibling (Enter)">Sibling</button>
-      <button class="tool danger" id="btn-delete" title="Delete (Del)">Delete</button>
-    </div>
-    <div class="tool-group">
-      <label class="tool-color">Node
-        <input type="color" id="color-node" value="#ffffff">
-      </label>
-      <button class="tool" id="btn-collapse" title="Collapse / expand">Collapse</button>
-    </div>
-    <div class="tool-group">
-      <button class="tool" id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
-      <button class="tool" id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
-    </div>
-    <div class="tool-group">
-      <button class="tool" id="btn-zoom-in" title="Zoom in">+</button>
-      <button class="tool" id="btn-zoom-out" title="Zoom out">−</button>
-      <button class="tool" id="btn-fit" title="Fit to view">Fit</button>
-      <button class="tool" id="btn-grid" title="Toggle grid">Grid</button>
-    </div>
-    <div class="tool-group">
-      <button class="tool" id="btn-export-json" title="Export JSON">JSON</button>
-      <button class="tool" id="btn-export-opml" title="Export OPML">OPML</button>
-      <button class="tool" id="btn-export-png" title="Export PNG">PNG</button>
-      <button class="tool" id="btn-print" title="Print / PDF">Print</button>
-    </div>
-  </aside>
-
   <div class="canvas-wrap" id="canvas-wrap">
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
       <g id="viewport">
@@ -45,6 +15,66 @@
     <input id="node-editor" class="node-editor" type="text" hidden>
     <div class="statusbar" id="status"></div>
   </div>
+
+  <aside class="toolbar" id="toolbar">
+    <section class="tool-section">
+      <h3>Add</h3>
+      <div class="tool-group">
+        <button class="tool" id="btn-child" title="Add child (Tab)">Child</button>
+        <button class="tool" id="btn-sibling" title="Add sibling (Enter)">Sibling</button>
+        <button class="tool danger" id="btn-delete" title="Delete (Del)">Delete</button>
+      </div>
+    </section>
+
+    <section class="tool-section">
+      <h3>Colour</h3>
+      <div class="swatches" id="swatches"></div>
+      <div class="tool-group">
+        <label class="tool-color">Custom
+          <input type="color" id="color-node" value="#ffffff">
+        </label>
+        <button class="tool" id="btn-collapse" title="Collapse / expand">Collapse</button>
+      </div>
+      <p class="tool-hint">The connector takes the colour of its node automatically.</p>
+    </section>
+
+    <section class="tool-section">
+      <h3>Layout</h3>
+      <div class="tool-group">
+        <button class="tool wide" id="btn-arrange" title="Release every pinned node">Auto-arrange</button>
+      </div>
+      <p class="tool-hint">Drag a node to pin it wherever you drop it. Its branch follows it.</p>
+    </section>
+
+    <section class="tool-section">
+      <h3>View</h3>
+      <div class="tool-group">
+        <button class="tool" id="btn-zoom-in" title="Zoom in">+</button>
+        <button class="tool" id="btn-zoom-out" title="Zoom out">−</button>
+        <button class="tool" id="btn-fit" title="Fit to view">Fit</button>
+        <button class="tool" id="btn-grid" title="Toggle grid">Grid</button>
+        <button class="tool" id="btn-theme" title="Toggle dark mode">Dark</button>
+      </div>
+    </section>
+
+    <section class="tool-section">
+      <h3>History</h3>
+      <div class="tool-group">
+        <button class="tool" id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="tool" id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+      </div>
+    </section>
+
+    <section class="tool-section">
+      <h3>Export</h3>
+      <div class="tool-group">
+        <button class="tool" id="btn-export-json" title="Export JSON">JSON</button>
+        <button class="tool" id="btn-export-opml" title="Export OPML">OPML</button>
+        <button class="tool" id="btn-export-png" title="Export PNG">PNG</button>
+        <button class="tool" id="btn-print" title="Print / PDF">Print</button>
+      </div>
+    </section>
+  </aside>
 </main>
 <script src="{{ url_for('static', filename='js/editor.js') }}"></script>
 {% endblock %}

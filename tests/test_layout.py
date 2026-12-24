@@ -3,13 +3,14 @@ import pytest
 from app.layout import bbox, build_tree, hidden_ids, layout_tree
 
 
-def _node(node_id, parent=None, sort_order=0, pos=(0.0, 0.0), collapsed=False):
+def _node(node_id, parent=None, sort_order=0, pos=(0.0, 0.0), collapsed=False, pinned=False):
     return {
         "id": node_id,
         "parent_id": parent,
         "sort_order": sort_order,
         "pos_x": pos[0],
         "pos_y": pos[1],
+        "pinned": pinned,
         "collapsed": collapsed,
     }
 
@@ -35,10 +36,34 @@ def test_depth_increases_with_every_level():
     assert positions[3][0] > positions[2][0] > positions[1][0]
 
 
-def test_manual_offsets_are_added_to_the_computed_position():
+def test_manual_offsets_are_ignored_for_unpinned_nodes():
     positions = layout_tree([_node(1, pos=(10.0, -5.0))])
 
+    assert positions[1] == (0.0, 0.0)
+
+
+def test_pinned_nodes_keep_their_absolute_position():
+    positions = layout_tree([_node(1, pos=(10.0, -5.0), pinned=True)])
+
     assert positions[1] == (10.0, -5.0)
+
+
+def test_children_follow_a_pinned_parent():
+    positions = layout_tree(
+        [_node(1, pos=(100.0, 50.0), pinned=True), _node(2, 1)]
+    )
+
+    # The child keeps its relative offset from the parent.
+    assert positions[2][0] > positions[1][0]
+    assert positions[2][1] == pytest.approx(positions[1][1])
+
+
+def test_a_pinned_child_does_not_follow_its_parent():
+    pinned_child = layout_tree(
+        [_node(1, pos=(100.0, 50.0), pinned=True), _node(2, 1, pos=(7.0, 9.0), pinned=True)]
+    )
+
+    assert pinned_child[2] == (7.0, 9.0)
 
 
 def test_collapsed_node_hides_its_subtree():

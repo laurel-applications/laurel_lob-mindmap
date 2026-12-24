@@ -163,6 +163,39 @@ def test_update_positions_skips_unknown_and_malformed_items(db_session, sample_m
     assert updated == []
 
 
+def test_update_node_can_pin_a_node(db_session, sample_map):
+    root = _root(sample_map)
+
+    services.update_node(root, {"pos_x": 120.0, "pos_y": 30.0, "pinned": True})
+
+    assert root.pinned is True
+    assert root.pos_x == 120.0
+    assert root.pos_y == 30.0
+
+
+def test_update_positions_can_pin_a_node(db_session, sample_map):
+    root = _root(sample_map)
+
+    services.update_positions(
+        sample_map, [{"id": root.id, "pos_x": 5.0, "pos_y": 6.0, "pinned": True}]
+    )
+
+    assert root.pinned is True
+
+
+def test_auto_arrange_releases_every_pinned_node(db_session, sample_map):
+    root = _root(sample_map)
+    services.update_node(root, {"pos_x": 120.0, "pos_y": 30.0, "pinned": True})
+
+    services.auto_arrange(sample_map)
+
+    assert root.pinned is False
+    assert root.pos_x == 0.0
+    assert root.pos_y == 0.0
+    positions = services.layout_for_map(sample_map)
+    assert positions[root.id][0] == pytest.approx(0.0)
+
+
 def test_create_node_rejects_a_parent_from_another_map(db_session, sample_map):
     other = services.create_map("Other")
     other_root = _root(other).id

@@ -7,6 +7,7 @@ from flask import Flask
 from .api import bp as api_bp
 from .config import default_config
 from .extensions import db
+from .migrations import migrate
 from .views import bp as views_bp
 
 
@@ -22,5 +23,6 @@ def create_app(config_overrides: dict | None = None) -> Flask:
 
     with app.app_context():
         db.create_all()
+        migrate()
 
     return app

@@ -196,6 +196,47 @@ def test_auto_arrange_releases_every_pinned_node(db_session, sample_map):
     assert positions[root.id][0] == pytest.approx(0.0)
 
 
+# --------------------------------------------------------------------------- #
+# Flipping a second level node into the new root
+# --------------------------------------------------------------------------- #
+def test_flip_promotes_a_second_level_node_to_root(db_session, sample_map):
+    root = _root(sample_map)
+    child = _children(sample_map, root)[0]
+    sibling = services.create_node(sample_map, {"parent_id": root.id, "text": "Sibling"})
+
+    services.flip_node(child)
+
+    assert child.parent_id is None
+    assert root.parent_id == child.id
+    # The other branch stays with the old root.
+    assert sibling.parent_id == root.id
+
+
+def test_flip_keeps_the_subtrees(db_session, sample_map):
+    root = _root(sample_map)
+    child = _children(sample_map, root)[0]
+    grandchild = _children(sample_map, child)[0]
+
+    services.flip_node(child)
+
+    assert grandchild.parent_id == child.id
+    assert root.children == [] or all(c.parent_id == root.id for c in root.children)
+
+
+def test_flip_rejects_the_root(db_session, sample_map):
+    with pytest.raises(services.ServiceError):
+        services.flip_node(_root(sample_map))
+
+
+def test_flip_rejects_nodes_below_the_second_level(db_session, sample_map):
+    root = _root(sample_map)
+    child = _children(sample_map, root)[0]
+    grandchild = _children(sample_map, child)[0]
+
+    with pytest.raises(services.ServiceError):
+        services.flip_node(grandchild)
+
+
 def test_create_node_rejects_a_parent_from_another_map(db_session, sample_map):
     other = services.create_map("Other")
     other_root = _root(other).id

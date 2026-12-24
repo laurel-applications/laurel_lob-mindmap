@@ -156,6 +156,28 @@ def auto_arrange(mind_map: MindMap) -> MindMap:
     return mind_map
 
 
+def flip_node(node: Node) -> Node:
+    """Promote a second level node: it becomes the root, its parent a child.
+
+    This is the classic mind map gesture: dropping a branch to the left of the
+    central topic turns the branch into the new central topic. Only direct
+    children of the root may be flipped, deeper levels keep their hierarchy.
+    """
+    parent = node.parent
+    if parent is None:
+        raise ServiceError("only a child node can be flipped")
+    if parent.parent_id is not None:
+        raise ServiceError("only second level nodes can be flipped")
+
+    node.parent = None
+    node.sort_order = 0
+    db.session.flush()
+    parent.parent = node
+    parent.sort_order = 0
+    db.session.commit()
+    return node
+
+
 def descendant_ids(node: Node) -> list[int]:
     """Ids of every node below ``node`` (excluding the node itself)."""
     children: dict[int, list[int]] = defaultdict(list)

@@ -101,6 +101,37 @@ def test_arrange_on_an_unknown_map_returns_404(client):
     assert client.post("/api/maps/4242/arrange").status_code == 404
 
 
+def test_flip_promotes_a_second_level_node(client, sample_map):
+    nodes = client.get(f"/api/maps/{sample_map.id}").get_json()["nodes"]
+    root_id = [n["id"] for n in nodes if n["parent_id"] is None][0]
+    child_id = [n["id"] for n in nodes if n["parent_id"] == root_id][0]
+
+    response = client.post(f"/api/nodes/{child_id}/flip")
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    flipped = [n for n in payload["nodes"] if n["id"] == child_id][0]
+    old_root = [n for n in payload["nodes"] if n["id"] == root_id][0]
+    assert flipped["parent_id"] is None
+    assert old_root["parent_id"] == child_id
+
+
+def test_flip_of_a_deep_node_returns_400(client, sample_map):
+    nodes = client.get(f"/api/maps/{sample_map.id}").get_json()["nodes"]
+    root_id = [n["id"] for n in nodes if n["parent_id"] is None][0]
+    child_id = [n["id"] for n in nodes if n["parent_id"] == root_id][0]
+    grandchild_id = [n["id"] for n in nodes if n["parent_id"] == child_id][0]
+
+    response = client.post(f"/api/nodes/{grandchild_id}/flip")
+
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+
+
+def test_flip_of_an_unknown_node_returns_404(client):
+    assert client.post("/api/nodes/4242/flip").status_code == 404
+
+
 # --------------------------------------------------------------------------- #
 # Nodes
 # --------------------------------------------------------------------------- #

@@ -101,6 +101,18 @@ def update_node(node_id: int):
     return jsonify(payload)
 
 
+@bp.post("/nodes/<int:node_id>/flip")
+def flip_node(node_id: int):
+    node = services.get_node(node_id)
+    if node is None:
+        return _not_found("node")
+    try:
+        services.flip_node(node)
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(services.serialize_map(node.map))
+
+
 @bp.delete("/nodes/<int:node_id>")
 def delete_node(node_id: int):
     node = services.get_node(node_id)

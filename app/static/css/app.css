@@ -193,6 +193,30 @@ button.primary:hover { filter: brightness(1.07); }
 }
 .node.collapsed text { font-weight: 600; }
 
+.node {
+  transition: transform 170ms cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+#canvas.dragging .node {
+  transition: none; /* no lag while the pointer drives the node */
+}
+/* Promote the dragged node to its own layer: the repaint stays local and
+   cheap. Filters (drop-shadow) are deliberately avoided, they cost ~10 ms
+   per frame on a canvas this size. */
+.node.dragging-node {
+  will-change: transform;
+}
+.node.dragging-node rect {
+  stroke-width: 3;
+  stroke: #2563eb;
+}
+
+/* The parent of a branch that is about to become the new root. */
+.node.flip-target rect {
+  stroke: var(--accent);
+  stroke-width: 3.5;
+  stroke-dasharray: 7 5;
+}
+
 [data-theme="dark"] .node rect {
   fill: color-mix(in srgb, var(--node-fill, #ffffff) 26%, #0d1526);
   stroke: color-mix(in srgb, var(--node-fill, #ffffff) 48%, #23304a);

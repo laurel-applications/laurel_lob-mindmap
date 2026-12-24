@@ -29,6 +29,7 @@
     edges: new Map(),      // childId -> path element
     selected: new Set(),
     draggingId: null,
+    hint: "",
     viewport: { x: 0, y: 0, z: 1 },
     viewportLoaded: false,
     undo: [],
@@ -111,6 +112,7 @@
     if (pinned) { parts.push(pinned + " pinned"); }
     if (state.selected.size) { parts.push(state.selected.size + " selected"); }
     if (state.undo.length) { parts.push("undo " + state.undo.length); }
+    if (state.hint) { parts.push(state.hint); }
     statusEl.textContent = parts.join("  ·  ");
   }
 
@@ -602,6 +604,9 @@
       var pos = state.positions.get(nodeId);
       if (pos) { origins.set(nodeId, { x: pos.x, y: pos.y }); }
     });
+    var node = state.nodes.get(id);
+    var parentId = node ? node.parent_id : null;
+    var parent = parentId === null || parentId === undefined ? null : state.nodes.get(parentId);
     drag = {
       id: id,
       pointerId: event.pointerId,
@@ -612,6 +617,10 @@
       lastX: event.clientX,
       lastY: event.clientY,
       delta: { x: 0, y: 0 },
+      parentId: parentId,
+      // Only direct children of the root may restructure the tree.
+      canFlip: !!(parent && parent.parent_id === null),
+      flipArmed: false,
       raf: null
     };
     state.draggingId = id;
@@ -650,6 +659,43 @@
       }
       refreshEdgesFor(id);
     });
+    updateFlipState();
+  }
+
+  // Dropping a second level node to the left of its parent restructures the
+  // tree: the node becomes the new root.
+  var FLIP_THRESHOLD = 24;
+
+  function updateFlipState() {
+    if (!drag || !drag.canFlip) { return; }
+    var parentPos = state.positions.get(drag.parentId);
+    var pos = state.positions.get(drag.id);
+    var armed = !!(parentPos && pos && pos.x < parentPos.x - FLIP_THRESHOLD);
+    if (armed === drag.flipArmed) { return; }
+    drag.flipArmed = armed;
+    var entry = state.dom.get(drag.parentId);
+    if (entry) {
+      var base = entry.g.getAttribute("class").replace(" flip-target", "");
+      if (armed) { base += " flip-target"; }
+      entry.g.setAttribute("class", base);
+      entry.last.cls = base;
+    }
+    var node = state.nodes.get(drag.id);
+    state.hint = armed
+      ? "Release to make “" + (node ? node.text : "") + "” the root"
+      : "";
+    updateStatus();
+  }
+
+  function clearFlipState() {
+    if (!drag) { return; }
+    var entry = state.dom.get(drag.parentId);
+    if (entry) {
+      var base = entry.g.getAttribute("class").replace(" flip-target", "");
+      entry.g.setAttribute("class", base);
+      entry.last.cls = base;
+    }
+    state.hint = "";
   }
 
   function finishDrag(event) {
@@ -657,6 +703,7 @@
     drag = null;
     state.draggingId = null;
     svg.classList.remove("dragging");
+    clearFlipState();
     if (!current) { return; }
     var entry = state.dom.get(current.id);
     if (entry) {
@@ -667,6 +714,15 @@
     var dx = current.delta.x;
     var dy = current.delta.y;
     if (Math.abs(dx) < 2 && Math.abs(dy) < 2) { return; }
+
+    // Restructure the tree: the dragged branch becomes the new root.
+    if (current.flipArmed) {
+      pushHistory();
+      api("POST", "/api/nodes/" + current.id + "/flip")
+        .then(function (payload) { applyServerState(payload); })
+        .catch(function (err) { setStatus(err.message); load(); });
+      return;
+    }
 
     var target = document.elementFromPoint(event.clientX, event.clientY);
     var targetGroup = target && target.closest ? target.closest("g.node") : null;

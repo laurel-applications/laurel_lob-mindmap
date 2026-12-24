@@ -14,6 +14,7 @@ from .extensions import db
 # column name -> portable DDL type (both SQLite and MySQL accept BOOLEAN)
 NODE_COLUMNS = {
     "pinned": "BOOLEAN",
+    "side": "INTEGER",
 }
 
 

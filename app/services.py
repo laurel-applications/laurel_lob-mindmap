@@ -147,7 +147,12 @@ def update_positions(mind_map: MindMap, items) -> list[Node]:
 
 
 def auto_arrange(mind_map: MindMap) -> MindMap:
-    """Release every pinned node and let the automatic layout take over again."""
+    """Release every pinned node and let the automatic layout take over again.
+
+    The side each branch belongs to is kept: it is an explicit choice of the
+    user. What is released is the free placement, so the tree becomes tidy
+    again on both sides of the centre.
+    """
     for node in mind_map.nodes:
         node.pinned = False
         node.pos_x = 0.0
@@ -209,6 +214,8 @@ def update_node(node: Node, payload: dict) -> Node:
         node.collapsed = bool(payload["collapsed"])
     if "pinned" in payload:
         node.pinned = bool(payload["pinned"])
+    if "side" in payload and payload["side"] is not None:
+        node.side = int(payload["side"])
     for field in ("pos_x", "pos_y"):
         if field in payload and payload[field] is not None:
             setattr(node, field, float(payload[field]))
@@ -279,6 +286,7 @@ def layout_for_map(mind_map: MindMap) -> dict[int, tuple[float, float]]:
             "pos_x": n.pos_x,
             "pos_y": n.pos_y,
             "pinned": n.pinned,
+            "side": n.side,
             "collapsed": n.collapsed,
         }
         for n in mind_map.nodes

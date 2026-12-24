@@ -1,15 +1,17 @@
-"""Pure-Python tree layout with free placement.
+"""Pure-Python mind map layout: balanced, free placement, two-sided.
+
+The shape is the classic mind map: the central topic sits in the middle and
+its branches spread to **both** sides, balanced by how heavy each branch is.
+Every branch remembers the side it belongs to, so moving a branch to the left
+keeps it there instead of snapping back.
 
 Two coordinate systems live here:
 
-* the **relative** layout, a tidy tree where every child sits at a fixed
-  offset from its parent;
+* the **relative** layout, where every child sits at a fixed offset from its
+  parent (to the right or to the left, depending on the branch);
 * the **absolute** resolution, where a node the user dragged (``pinned``)
-  keeps the exact position it was dropped on, and every other node follows
-  its parent.
-
-That is what makes "move the nodes wherever I want" work without losing the
-automatic arrangement for new nodes.
+  keeps the exact position it was dropped on and everything else follows its
+  parent.
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ NODE_WIDTH = 180.0
 NODE_HEIGHT = 56.0
 H_GAP = 90.0
 V_GAP = 20.0
+
+LEFT = -1
+RIGHT = 1
 
 
 def _normalise(nodes) -> list[dict]:
@@ -40,6 +45,7 @@ def _normalise(nodes) -> list[dict]:
                 "pos_x": float(get("pos_x") or 0.0),
                 "pos_y": float(get("pos_y") or 0.0),
                 "pinned": bool(get("pinned")),
+                "side": int(get("side") or 0),
                 "collapsed": bool(get("collapsed")),
             }
         )
@@ -78,8 +84,24 @@ def _measure(node_id: int, children: dict, by_id: dict, memo: dict) -> float:
     return memo[node_id]
 
 
-def _place(node_id, x, top, children, by_id, memo, positions) -> None:
-    """Place a node and its subtree in the relative tree frame."""
+def _subtree_weight(node_id: int, children: dict, by_id: dict) -> int:
+    """How many nodes hang below a node (used to balance the two sides)."""
+    total = 1
+    for kid in children.get(node_id, []):
+        total += _subtree_weight(kid["id"], children, by_id)
+    return total
+
+
+def _block_height(kids, children, by_id, memo) -> float:
+    if not kids:
+        return 0.0
+    total = sum(_measure(kid["id"], children, by_id, memo) for kid in kids)
+    total += V_GAP * (len(kids) - 1)
+    return total
+
+
+def _place(node_id, x, top, children, by_id, memo, positions, direction) -> None:
+    """Place a node and its subtree inside the relative tree frame."""
     node = by_id[node_id]
     # A node is centred on the block it occupies: for a leaf that is its own
     # height, for an inner node the whole subtree block.
@@ -90,29 +112,90 @@ def _place(node_id, x, top, children, by_id, memo, positions) -> None:
     kids_total = sum(_measure(kid["id"], children, by_id, memo) for kid in kids)
     kids_total += V_GAP * (len(kids) - 1)
     child_top = top + (memo[node_id] - kids_total) / 2.0
+    step = direction * (NODE_WIDTH + H_GAP)
     for kid in kids:
-        _place(kid["id"], x + NODE_WIDTH + H_GAP, child_top, children, by_id, memo, positions)
+        _place(kid["id"], x + step, child_top, children, by_id, memo, positions, direction)
         child_top += _measure(kid["id"], children, by_id, memo) + V_GAP
 
 
+def assign_sides(kids, children, by_id, root) -> dict[int, int]:
+    """Decide which side of the centre every branch belongs to.
+
+    Priority: an explicit side (the user dragged the branch), then the lean of
+    a pinned node, and finally automatic balancing by subtree weight.
+    """
+    sides: dict[int, int] = {}
+    left_weight = 0
+    right_weight = 0
+    pending = []
+    for kid in kids:
+        side = int(kid.get("side") or 0)
+        if side == 0 and kid["pinned"]:
+            # Follow the way the branch leans.
+            side = LEFT if kid["pos_x"] < root["pos_x"] else RIGHT
+        if side == 0:
+            pending.append(kid)
+            continue
+        sides[kid["id"]] = side
+        weight = _subtree_weight(kid["id"], children, by_id)
+        if side == LEFT:
+            left_weight += weight
+        else:
+            right_weight += weight
+
+    for kid in pending:
+        weight = _subtree_weight(kid["id"], children, by_id)
+        if right_weight <= left_weight:
+            sides[kid["id"]] = RIGHT
+            right_weight += weight
+        else:
+            sides[kid["id"]] = LEFT
+            left_weight += weight
+    return sides
+
+
 def relative_layout(nodes) -> dict[int, tuple[float, float]]:
-    """Tidy tree positions, anchored with the first root at the origin."""
+    """Balanced tree positions with the central topic in the middle."""
     by_id, children, roots = build_tree(nodes)
     if not by_id:
         return {}
+
     memo: dict[int, float] = {}
     positions: dict[int, tuple[float, float]] = {}
-    top = 0.0
-    for root in roots:
-        height = _measure(root["id"], children, by_id, memo)
-        _place(root["id"], 0.0, top, children, by_id, memo, positions)
-        top += height + V_GAP
-    if roots:
-        anchor = positions[roots[0]["id"]]
-        shift_x, shift_y = -anchor[0], -anchor[1]
-        for node_id in positions:
-            x, y = positions[node_id]
-            positions[node_id] = (x + shift_x, y + shift_y)
+    root = roots[0]
+    kids = children.get(root["id"], [])
+
+    if kids:
+        sides = assign_sides(kids, children, by_id, root)
+        right = [kid for kid in kids if sides[kid["id"]] == RIGHT]
+        left = [kid for kid in kids if sides[kid["id"]] == LEFT]
+        right_block = _block_height(right, children, by_id, memo)
+        left_block = _block_height(left, children, by_id, memo)
+        total = max(right_block, left_block, NODE_HEIGHT)
+
+        top = -total / 2.0
+        for kid in right:
+            _measure(kid["id"], children, by_id, memo)
+            _place(kid["id"], NODE_WIDTH + H_GAP, top, children, by_id, memo, positions, RIGHT)
+            top += _measure(kid["id"], children, by_id, memo) + V_GAP
+
+        top = -total / 2.0
+        for kid in left:
+            _measure(kid["id"], children, by_id, memo)
+            _place(kid["id"], -(NODE_WIDTH + H_GAP), top, children, by_id, memo, positions, LEFT)
+            top += _measure(kid["id"], children, by_id, memo) + V_GAP
+    else:
+        total = NODE_HEIGHT
+
+    positions[root["id"]] = (0.0, 0.0)
+
+    # Any extra root is parked to the right of the centre.
+    extra_top = -total / 2.0
+    for extra in roots[1:]:
+        _measure(extra["id"], children, by_id, memo)
+        _place(extra["id"], NODE_WIDTH + H_GAP, extra_top, children, by_id, memo, positions, RIGHT)
+        extra_top += _measure(extra["id"], children, by_id, memo) + V_GAP
+
     return positions
 
 

@@ -618,9 +618,9 @@
       lastY: event.clientY,
       delta: { x: 0, y: 0 },
       parentId: parentId,
-      // Only direct children of the root may restructure the tree.
-      canFlip: !!(parent && parent.parent_id === null),
-      flipArmed: false,
+      // Only direct children of the centre may change sides.
+      isRootChild: !!(parent && parent.parent_id === null),
+      side: 0,
       raf: null
     };
     state.draggingId = id;
@@ -659,31 +659,37 @@
       }
       refreshEdgesFor(id);
     });
-    updateFlipState();
+    updateSideState();
   }
 
-  // Dropping a second level node to the left of its parent restructures the
-  // tree: the node becomes the new root.
-  var FLIP_THRESHOLD = 24;
+  // Crossing the centre moves the whole branch to the other side; the layout
+  // then re-balances the tree around it.
+  var SIDE_THRESHOLD = 24;
 
-  function updateFlipState() {
-    if (!drag || !drag.canFlip) { return; }
+  function updateSideState() {
+    if (!drag || !drag.isRootChild) { return; }
     var parentPos = state.positions.get(drag.parentId);
     var pos = state.positions.get(drag.id);
-    var armed = !!(parentPos && pos && pos.x < parentPos.x - FLIP_THRESHOLD);
-    if (armed === drag.flipArmed) { return; }
-    drag.flipArmed = armed;
+    var side = 0;
+    if (parentPos && pos && Math.abs(pos.x - parentPos.x) > SIDE_THRESHOLD) {
+      side = pos.x < parentPos.x ? -1 : 1;
+    }
+    if (side === drag.side) { return; }
+    drag.side = side;
     var entry = state.dom.get(drag.parentId);
     if (entry) {
       var base = entry.g.getAttribute("class").replace(" flip-target", "");
-      if (armed) { base += " flip-target"; }
+      if (side !== 0) { base += " flip-target"; }
       entry.g.setAttribute("class", base);
       entry.last.cls = base;
     }
     var node = state.nodes.get(drag.id);
-    state.hint = armed
-      ? "Release to make “" + (node ? node.text : "") + "” the root"
-      : "";
+    var name = node ? node.text : "";
+    state.hint = side === -1
+      ? "Release to move “" + name + "” to the left side"
+      : side === 1
+        ? "Release to move “" + name + "” to the right side"
+        : "";
     updateStatus();
   }
 
@@ -696,6 +702,7 @@
       entry.last.cls = base;
     }
     state.hint = "";
+    updateStatus();
   }
 
   function finishDrag(event) {
@@ -715,10 +722,10 @@
     var dy = current.delta.y;
     if (Math.abs(dx) < 2 && Math.abs(dy) < 2) { return; }
 
-    // Restructure the tree: the dragged branch becomes the new root.
-    if (current.flipArmed) {
+    // Cross the centre: the branch changes sides and the tree re-balances.
+    if (current.side !== 0) {
       pushHistory();
-      api("POST", "/api/nodes/" + current.id + "/flip")
+      api("PATCH", "/api/nodes/" + current.id, { side: current.side, pinned: false })
         .then(function (payload) { applyServerState(payload); })
         .catch(function (err) { setStatus(err.message); load(); });
       return;
@@ -1035,6 +1042,14 @@
   on("btn-arrange", function () {
     pushHistory();
     mutate("POST", "/api/maps/" + MAP_ID + "/arrange");
+  });
+  on("btn-make-root", function () {
+    var node = selectedNode();
+    if (!node) { return; }
+    pushHistory();
+    api("POST", "/api/nodes/" + node.id + "/flip")
+      .then(function (payload) { applyServerState(payload); })
+      .catch(function (err) { setStatus(err.message); });
   });
   on("btn-theme", function () {
     setTheme(currentTheme() === "dark" ? "light" : "dark");

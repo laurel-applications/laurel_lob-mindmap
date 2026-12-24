@@ -558,7 +558,7 @@
   function startPinch() {
     var points = Array.from(pointers.values());
     pinch = { distance: distance(points[0], points[1]) };
-    if (drag) { drag = null; svg.classList.remove("dragging"); }
+    if (drag) { clearFlipState(); drag = null; svg.classList.remove("dragging"); }
     if (pan) { pan = null; svg.classList.remove("panning"); }
   }
 
@@ -707,10 +707,10 @@
 
   function finishDrag(event) {
     var current = drag;
+    clearFlipState();          // needs the drag to find the parent
     drag = null;
     state.draggingId = null;
     svg.classList.remove("dragging");
-    clearFlipState();
     if (!current) { return; }
     var entry = state.dom.get(current.id);
     if (entry) {

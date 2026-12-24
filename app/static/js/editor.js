@@ -6,10 +6,11 @@
   var NODE_H = 56;
   var MIN_ZOOM = 0.15;
   var MAX_ZOOM = 4;
+  var NEUTRAL_EDGE = "#94a3b8";
 
-  var editorRoot = document.getElementById("editor");
-  if (!editorRoot) { return; }
-  var MAP_ID = parseInt(editorRoot.getAttribute("data-map-id"), 10);
+  var root = document.getElementById("editor");
+  if (!root) { return; }
+  var MAP_ID = parseInt(root.getAttribute("data-map-id"), 10);
 
   var svg = document.getElementById("canvas");
   var viewport = document.getElementById("viewport");
@@ -21,17 +22,24 @@
 
   var state = {
     map: null,
-    nodes: new Map(),
-    positions: new Map(),
+    nodes: new Map(),      // id -> node data
+    positions: new Map(),  // id -> {x, y}
+    children: new Map(),   // parentId -> [childId]
+    dom: new Map(),        // id -> {g, rect, text, badge, last}
+    edges: new Map(),      // childId -> path element
     selected: new Set(),
+    draggingId: null,
     viewport: { x: 0, y: 0, z: 1 },
+    viewportLoaded: false,
     undo: [],
-    redo: [],
-    grid: false
+    redo: []
   };
 
-  var drag = null;   // active node drag
-  var pan = null;    // active canvas pan
+  var drag = null;
+  var pan = null;
+  var pointers = new Map();
+  var pinch = null;
+  var saveTimer = null;
 
   /* ------------------------------------------------------------------ */
   /* helpers                                                            */
@@ -42,9 +50,9 @@
     if (body !== undefined) { opts.body = JSON.stringify(body); }
     return fetch(url, opts).then(function (res) {
       if (!res.ok) {
-        return res.text().then(function (t) {
-          var message = t;
-          try { message = JSON.parse(t).error || t; } catch (e) { /* keep text */ }
+        return res.text().then(function (text) {
+          var message = text;
+          try { message = JSON.parse(text).error || text; } catch (e) { /* keep text */ }
           throw new Error(message || res.statusText);
         });
       }
@@ -55,16 +63,14 @@
   }
 
   function svgEl(tag, attrs) {
-    var node = document.createElementNS(SVG_NS, tag);
+    var element = document.createElementNS(SVG_NS, tag);
     if (attrs) {
-      Object.keys(attrs).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+      Object.keys(attrs).forEach(function (key) { element.setAttribute(key, attrs[key]); });
     }
-    return node;
+    return element;
   }
 
-  function clamp(value, low, high) {
-    return Math.min(high, Math.max(low, value));
-  }
+  function clamp(value, low, high) { return Math.min(high, Math.max(low, value)); }
 
   function truncate(text, max) {
     text = text || "";
@@ -73,7 +79,9 @@
 
   function shade(hex, amount) {
     var value = (hex || "#ffffff").replace("#", "");
-    if (value.length === 3) { value = value[0] + value[0] + value[1] + value[1] + value[2] + value[2]; }
+    if (value.length === 3) {
+      value = value[0] + value[0] + value[1] + value[1] + value[2] + value[2];
+    }
     var num = parseInt(value, 16);
     if (isNaN(num)) { return "#000000"; }
     var r = clamp((num >> 16) + amount, 0, 255);
@@ -82,16 +90,11 @@
     return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
   }
 
-  function setStatus(message) {
-    if (statusEl) { statusEl.textContent = message; }
-  }
+  function setStatus(message) { if (statusEl) { statusEl.textContent = message; } }
 
   function updateStatus() {
     if (!statusEl) { return; }
-    var parts = [
-      (state.nodes.size || 0) + " nodes",
-      "zoom " + Math.round(state.viewport.z * 100) + "%"
-    ];
+    var parts = [state.nodes.size + " nodes", "zoom " + Math.round(state.viewport.z * 100) + "%"];
     if (state.selected.size) { parts.push(state.selected.size + " selected"); }
     if (state.undo.length) { parts.push("undo " + state.undo.length); }
     statusEl.textContent = parts.join("  ·  ");
@@ -101,14 +104,7 @@
   /* tree helpers                                                       */
   /* ------------------------------------------------------------------ */
 
-  function childrenOf(id) {
-    var out = [];
-    state.nodes.forEach(function (node) {
-      if (node.parent_id === id) { out.push(node); }
-    });
-    out.sort(function (a, b) { return (a.sort_order - b.sort_order) || (a.id - b.id); });
-    return out;
-  }
+  function childrenOf(id) { return state.children.get(id) || []; }
 
   function rootNode() {
     var found = null;
@@ -120,11 +116,11 @@
 
   function descendantIds(id) {
     var out = [];
-    var stack = childrenOf(id).map(function (n) { return n.id; });
+    var stack = childrenOf(id).slice();
     while (stack.length) {
       var current = stack.pop();
       out.push(current);
-      childrenOf(current).forEach(function (n) { stack.push(n.id); });
+      childrenOf(current).forEach(function (child) { stack.push(child); });
     }
     return out;
   }
@@ -142,7 +138,9 @@
         pos_x: node.pos_x || 0,
         pos_y: node.pos_y || 0,
         sort_order: node.sort_order || 0,
-        children: childrenOf(node.id).map(build)
+        children: childrenOf(node.id).map(function (childId) {
+          return build(state.nodes.get(childId));
+        })
       };
     }
     return build(root);
@@ -158,80 +156,165 @@
     state.redo.length = 0;
   }
 
-  /* ------------------------------------------------------------------ */
-  /* rendering                                                          */
-  /* ------------------------------------------------------------------ */
-
-  function render() {
-    layerEdges.textContent = "";
-    layerNodes.textContent = "";
+  function buildChildrenIndex() {
+    var index = new Map();
     state.nodes.forEach(function (node) {
-      var pos = state.positions.get(node.id);
-      if (!pos) { return; }
-      if (node.parent_id !== null && node.parent_id !== undefined) {
-        var parentPos = state.positions.get(node.parent_id);
-        if (parentPos) { layerEdges.appendChild(buildEdge(node, parentPos, pos)); }
-      }
-      layerNodes.appendChild(buildNode(node, pos));
+      var key = (node.parent_id === null || node.parent_id === undefined) ? "root" : node.parent_id;
+      if (!index.has(key)) { index.set(key, []); }
+      index.get(key).push(node.id);
     });
-    applyTransform();
-    updateStatus();
+    index.forEach(function (list) {
+      list.sort(function (a, b) {
+        var na = state.nodes.get(a);
+        var nb = state.nodes.get(b);
+        return ((na && na.sort_order) || 0) - ((nb && nb.sort_order) || 0) || a - b;
+      });
+    });
+    return index;
   }
 
-  function buildEdge(child, parentPos, childPos) {
+  /* ------------------------------------------------------------------ */
+  /* rendering (keyed: elements are reused, never rebuilt)               */
+  /* ------------------------------------------------------------------ */
+
+  function nodeTransform(pos) {
+    return "translate(" + (pos.x - NODE_W / 2) + "," + (pos.y - NODE_H / 2) + ")";
+  }
+
+  // Moving a node through the CSS transform property keeps the change inside
+  // the compositor: no style recalculation for the rest of the canvas.
+  function applyNodeTransform(entry, pos) {
+    var transform = nodeTransform(pos);
+    if (entry.last.transform === transform) { return; }
+    entry.last.transform = transform;
+    entry.g.style.transform = "translate(" + (pos.x - NODE_W / 2) + "px," + (pos.y - NODE_H / 2) + "px)";
+  }
+
+  function edgePath(parentPos, childPos) {
     var x1 = parentPos.x + NODE_W / 2;
     var y1 = parentPos.y;
     var x2 = childPos.x - NODE_W / 2;
     var y2 = childPos.y;
     var mid = (x1 + x2) / 2;
-    var path = svgEl("path", {
-      "class": "edge",
-      "d": "M " + x1 + " " + y1 + " C " + mid + " " + y1 + ", " + mid + " " + y2 + ", " + x2 + " " + y2,
-      "stroke": child.edge_color || "#9aa5b1",
-      "data-edge": String(child.id)
-    });
-    return path;
+    return "M " + x1 + " " + y1 + " C " + mid + " " + y1 + ", " + mid + " " + y2 + ", " + x2 + " " + y2;
   }
 
-  function buildNode(node, pos) {
-    var classes = "node";
-    if (state.selected.has(node.id)) { classes += " selected"; }
-    if (node.collapsed) { classes += " collapsed"; }
-    var group = svgEl("g", {
-      "class": classes,
-      "data-id": String(node.id),
-      "transform": "translate(" + (pos.x - NODE_W / 2) + "," + (pos.y - NODE_H / 2) + ")"
-    });
-    group.appendChild(svgEl("title", {})).textContent = node.text;
-    var rect = svgEl("rect", {
-      "width": NODE_W,
-      "height": NODE_H,
-      "rx": 10,
-      "fill": node.color || "#ffffff",
-      "stroke": shade(node.color || "#ffffff", -26)
-    });
-    group.appendChild(rect);
+  function createNodeElement(node) {
+    var group = svgEl("g", { "class": "node", "data-id": String(node.id) });
+    var title = svgEl("title");
+    title.textContent = node.text;
+    var rect = svgEl("rect", { "width": NODE_W, "height": NODE_H, "rx": 10 });
     var text = svgEl("text", {
-      "x": NODE_W / 2,
-      "y": NODE_H / 2,
-      "fill": node.text_color || "#1f2933",
-      "font-size": 13,
+      "x": NODE_W / 2, "y": NODE_H / 2, "font-size": 13,
       "font-family": "Helvetica, Arial, sans-serif"
     });
-    text.textContent = truncate(node.text, 22);
+    var badge = svgEl("text", {
+      "class": "badge", "x": NODE_W / 2, "y": NODE_H / 2 + 19, "font-size": 10,
+      "font-family": "Helvetica, Arial, sans-serif"
+    });
+    group.appendChild(title);
+    group.appendChild(rect);
     group.appendChild(text);
-    if (node.collapsed) {
-      var badge = svgEl("text", {
-        "class": "badge",
-        "x": NODE_W / 2,
-        "y": NODE_H / 2 + 19,
-        "font-size": 10,
-        "font-family": "Helvetica, Arial, sans-serif"
-      });
-      badge.textContent = "+" + childrenOf(node.id).length;
-      group.appendChild(badge);
+    group.appendChild(badge);
+    return { g: group, title: title, rect: rect, text: text, badge: badge, last: {} };
+  }
+
+  function updateNodeElement(entry, node, pos) {
+    var last = entry.last;
+    var transform = nodeTransform(pos);
+    if (last.transform !== transform) {
+      applyNodeTransform(entry, pos);
     }
-    return group;
+    if (last.fill !== node.color) {
+      entry.rect.setAttribute("fill", node.color);
+      entry.rect.setAttribute("stroke", shade(node.color, -26));
+      last.fill = node.color;
+    }
+    if (last.textColor !== node.text_color) {
+      entry.text.setAttribute("fill", node.text_color);
+      last.textColor = node.text_color;
+    }
+    var label = truncate(node.text, 22);
+    if (last.label !== label) {
+      entry.text.textContent = label;
+      entry.title.textContent = node.text;
+      last.label = label;
+    }
+    var kids = childrenOf(node.id).length;
+    var collapsed = !!node.collapsed;
+    if (collapsed && kids) {
+      if (last.badge !== kids) { entry.badge.textContent = "+" + kids; last.badge = kids; }
+      entry.badge.removeAttribute("display");
+    } else if (last.badge !== 0) {
+      last.badge = 0;
+      entry.badge.setAttribute("display", "none");
+    }
+    var cls = "node" + (state.selected.has(node.id) ? " selected" : "") +
+      (collapsed ? " collapsed" : "") + (state.draggingId === node.id ? " dragging-node" : "");
+    if (last.cls !== cls) { entry.g.setAttribute("class", cls); last.cls = cls; }
+  }
+
+  function updateEdgeElement(path, node, parentPos, childPos) {
+    var d = edgePath(parentPos, childPos);
+    if (path.getAttribute("d") !== d) { path.setAttribute("d", d); }
+    var stroke = node.edge_color || NEUTRAL_EDGE;
+    if (path.getAttribute("stroke") !== stroke) { path.setAttribute("stroke", stroke); }
+  }
+
+  function updateEdgeForChild(childId) {
+    var node = state.nodes.get(childId);
+    if (!node) { return; }
+    var path = state.edges.get(childId);
+    var childPos = state.positions.get(childId);
+    var parentPos = state.positions.get(node.parent_id);
+    if (!path || !childPos || !parentPos) { return; }
+    updateEdgeElement(path, node, parentPos, childPos);
+  }
+
+  function refreshEdgesFor(id) {
+    var node = state.nodes.get(id);
+    if (node && node.parent_id !== null && node.parent_id !== undefined) {
+      updateEdgeForChild(node.parent_id);
+    }
+    childrenOf(id).forEach(function (childId) { updateEdgeForChild(childId); });
+  }
+
+  function syncDom() {
+    state.dom.forEach(function (entry, id) {
+      if (!state.positions.has(id)) { entry.g.remove(); state.dom.delete(id); }
+    });
+    state.edges.forEach(function (path, id) {
+      if (!state.positions.has(id)) { path.remove(); state.edges.delete(id); }
+    });
+
+    state.nodes.forEach(function (node, id) {
+      var pos = state.positions.get(id);
+      if (!pos) { return; }
+      var entry = state.dom.get(id);
+      if (!entry) {
+        entry = createNodeElement(node);
+        state.dom.set(id, entry);
+        layerNodes.appendChild(entry.g);
+      }
+      updateNodeElement(entry, node, pos);
+    });
+
+    state.nodes.forEach(function (node, id) {
+      if (node.parent_id === null || node.parent_id === undefined) { return; }
+      var childPos = state.positions.get(id);
+      var parentPos = state.positions.get(node.parent_id);
+      if (!childPos || !parentPos) { return; }
+      var path = state.edges.get(id);
+      if (!path) {
+        path = svgEl("path", { "class": "edge" });
+        state.edges.set(id, path);
+        layerEdges.appendChild(path);
+      }
+      updateEdgeElement(path, node, parentPos, childPos);
+    });
+
+    applyTransform();
+    updateStatus();
   }
 
   function applyTransform() {
@@ -242,43 +325,160 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* state                                                               */
+  /* ------------------------------------------------------------------ */
+
+  function applyServerState(payload) {
+    if (!payload) { return; }
+    if (payload.map) {
+      state.map = payload.map;
+      if (!state.viewportLoaded) {
+        state.viewport = {
+          x: payload.map.viewport_x || 0,
+          y: payload.map.viewport_y || 0,
+          z: payload.map.viewport_zoom || 1
+        };
+        state.viewportLoaded = true;
+      }
+    }
+    state.nodes.clear();
+    (payload.nodes || []).forEach(function (node) { state.nodes.set(node.id, node); });
+    state.positions.clear();
+    var positions = payload.positions || {};
+    Object.keys(positions).forEach(function (key) {
+      state.positions.set(parseInt(key, 10), positions[key]);
+    });
+    state.children = buildChildrenIndex();
+    syncDom();
+  }
+
+  function mutate(method, url, body, optimistic) {
+    if (optimistic) {
+      try { optimistic(); } catch (e) { /* optimistic update is best effort */ }
+    }
+    return api(method, url, body)
+      .then(function (payload) { applyServerState(payload); return payload; })
+      .catch(function (err) {
+        setStatus(err.message);
+        return load().then(function () { return null; });
+      });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* optimistic updates: the UI reacts immediately, the server confirms   */
+  /* ------------------------------------------------------------------ */
+
+  var tempCounter = 0;
+
+  function removeLocal(id) {
+    var ids = [id].concat(descendantIds(id));
+    ids.forEach(function (nodeId) {
+      state.nodes.delete(nodeId);
+      state.positions.delete(nodeId);
+      var entry = state.dom.get(nodeId);
+      if (entry) { entry.g.remove(); state.dom.delete(nodeId); }
+      var path = state.edges.get(nodeId);
+      if (path) { path.remove(); state.edges.delete(nodeId); }
+    });
+    state.selected.delete(id);
+    state.children = buildChildrenIndex();
+  }
+
+  function promoteTemp(tempId, real) {
+    var entry = state.dom.get(tempId);
+    if (entry) {
+      state.dom.delete(tempId);
+      state.dom.set(real.id, entry);
+      entry.g.setAttribute("data-id", String(real.id));
+    }
+    state.nodes.delete(tempId);
+    state.positions.delete(tempId);
+  }
+
+  function optimisticAdd(parentId, text, sortOrder) {
+    var tempId = "tmp-" + (++tempCounter);
+    var parent = state.nodes.get(parentId);
+    var parentPos = state.positions.get(parentId);
+    var siblings = childrenOf(parentId);
+    var pos = parentPos
+      ? { x: parentPos.x + 270, y: parentPos.y + (siblings.length + 1) * 44 }
+      : { x: 0, y: 0 };
+    state.nodes.set(tempId, {
+      id: tempId,
+      map_id: MAP_ID,
+      parent_id: parentId,
+      text: text,
+      color: parent ? parent.color : "#FFFFFF",
+      text_color: parent ? parent.text_color : "#1F2933",
+      edge_color: "#94a3b8",
+      pos_x: 0,
+      pos_y: 0,
+      collapsed: false,
+      sort_order: sortOrder === undefined ? siblings.length : sortOrder
+    });
+    state.positions.set(tempId, pos);
+    state.children = buildChildrenIndex();
+    syncDom();
+    return tempId;
+  }
+
+  /* ------------------------------------------------------------------ */
   /* zoom / pan                                                         */
   /* ------------------------------------------------------------------ */
 
-  function zoomAt(clientX, clientY, factor) {
+  function setZoom(newZoom, screenX, screenY) {
     var rect = svg.getBoundingClientRect();
-    var mx = clientX - rect.left;
-    var my = clientY - rect.top;
-    var z = state.viewport.z;
-    var newZ = clamp(z * factor, MIN_ZOOM, MAX_ZOOM);
-    var wx = (mx - state.viewport.x) / z;
-    var wy = (my - state.viewport.y) / z;
-    state.viewport.x = mx - wx * newZ;
-    state.viewport.y = my - wy * newZ;
-    state.viewport.z = newZ;
+    var mx = screenX - rect.left;
+    var my = screenY - rect.top;
+    var zoom = state.viewport.z;
+    var clamped = clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
+    var wx = (mx - state.viewport.x) / zoom;
+    var wy = (my - state.viewport.y) / zoom;
+    state.viewport.z = clamped;
+    state.viewport.x = mx - wx * clamped;
+    state.viewport.y = my - wy * clamped;
     applyTransform();
     updateStatus();
+    scheduleViewportSave();
+  }
+
+  function zoomAt(clientX, clientY, factor) {
+    setZoom(state.viewport.z * factor, clientX, clientY);
   }
 
   function fit() {
     if (!state.positions.size) { return; }
-    var xs = [], ys = [];
+    var xs = [];
+    var ys = [];
     state.positions.forEach(function (pos) { xs.push(pos.x); ys.push(pos.y); });
     var minX = Math.min.apply(null, xs) - NODE_W / 2;
     var minY = Math.min.apply(null, ys) - NODE_H / 2;
     var maxX = Math.max.apply(null, xs) + NODE_W / 2;
     var maxY = Math.max.apply(null, ys) + NODE_H / 2;
     var rect = svg.getBoundingClientRect();
-    var z = clamp(
+    var zoom = clamp(
       Math.min(rect.width / (maxX - minX || 1), rect.height / (maxY - minY || 1)) * 0.9,
       MIN_ZOOM,
-      1.5
+      1.0
     );
-    state.viewport.z = z;
-    state.viewport.x = rect.width / 2 - ((minX + maxX) / 2) * z;
-    state.viewport.y = rect.height / 2 - ((minY + maxY) / 2) * z;
+    state.viewport.z = zoom;
+    state.viewport.x = rect.width / 2 - ((minX + maxX) / 2) * zoom;
+    state.viewport.y = rect.height / 2 - ((minY + maxY) / 2) * zoom;
     applyTransform();
     updateStatus();
+    scheduleViewportSave();
+  }
+
+  function scheduleViewportSave() {
+    if (saveTimer) { clearTimeout(saveTimer); }
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      api("PATCH", "/api/maps/" + MAP_ID, {
+        viewport_x: state.viewport.x,
+        viewport_y: state.viewport.y,
+        viewport_zoom: state.viewport.z
+      }).catch(function () { /* viewport persistence is best effort */ });
+    }, 700);
   }
 
   svg.addEventListener("wheel", function (event) {
@@ -286,60 +486,97 @@
     zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.1 : 1 / 1.1);
   }, { passive: false });
 
-  svg.addEventListener("mousedown", function (event) {
-    if (event.target.closest && event.target.closest("g.node")) { return; }
-    if (event.button !== 0 && event.button !== 1) { return; }
+  /* ------------------------------------------------------------------ */
+  /* pointer handling (mouse, touch and pinch)                          */
+  /* ------------------------------------------------------------------ */
+
+  function distance(a, b) {
+    return Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2));
+  }
+
+  svg.addEventListener("pointerdown", function (event) {
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    try { svg.setPointerCapture(event.pointerId); } catch (e) { /* not fatal */ }
+
+    if (pointers.size === 2) {
+      startPinch();
+      return;
+    }
+    var group = event.target.closest ? event.target.closest("g.node") : null;
+    if (group) {
+      var id = parseInt(group.getAttribute("data-id"), 10);
+      selectNode(id, event.shiftKey);
+      beginDrag(event, id);
+      return;
+    }
     pan = { x: event.clientX, y: event.clientY, vx: state.viewport.x, vy: state.viewport.y };
     svg.classList.add("panning");
   });
 
-  window.addEventListener("mousemove", function (event) {
-    if (drag) {
-      var dx = (event.clientX - drag.startX) / state.viewport.z;
-      var dy = (event.clientY - drag.startY) / state.viewport.z;
-      drag.ids.forEach(function (id) {
-        var origin = drag.origins.get(id);
-        if (!origin) { return; }
-        state.positions.set(id, { x: origin.x + dx, y: origin.y + dy });
-      });
-      render();
-      return;
+  svg.addEventListener("pointermove", function (event) {
+    if (pointers.has(event.pointerId)) {
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     }
+    if (pinch) { updatePinch(); return; }
+    if (drag) { scheduleDrag(event); return; }
     if (pan) {
       state.viewport.x = pan.vx + (event.clientX - pan.x);
       state.viewport.y = pan.vy + (event.clientY - pan.y);
       applyTransform();
+      scheduleViewportSave();
     }
   });
 
-  window.addEventListener("mouseup", function (event) {
+  function endPointer(event) {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) { pinch = null; }
     if (drag) { finishDrag(event); }
     if (pan) { pan = null; svg.classList.remove("panning"); }
+  }
+
+  svg.addEventListener("pointerup", endPointer);
+  svg.addEventListener("pointercancel", endPointer);
+  svg.addEventListener("pointerleave", function (event) {
+    if (drag && event.pointerId === drag.pointerId) { finishDrag(event); }
   });
+
+  function startPinch() {
+    var points = Array.from(pointers.values());
+    pinch = { distance: distance(points[0], points[1]) };
+    if (drag) { drag = null; svg.classList.remove("dragging"); }
+    if (pan) { pan = null; svg.classList.remove("panning"); }
+  }
+
+  function updatePinch() {
+    var points = Array.from(pointers.values());
+    if (points.length < 2 || !pinch || !pinch.distance) { return; }
+    var current = distance(points[0], points[1]);
+    var mid = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
+    var target = state.viewport.z * (current / pinch.distance);
+    pinch.distance = current;
+    setZoom(target, mid.x, mid.y);
+  }
 
   /* ------------------------------------------------------------------ */
   /* selection and dragging                                             */
   /* ------------------------------------------------------------------ */
 
-  layerNodes.addEventListener("mousedown", function (event) {
-    var group = event.target.closest ? event.target.closest("g.node") : null;
-    if (!group) { return; }
-    var id = parseInt(group.getAttribute("data-id"), 10);
-    if (event.shiftKey) {
+  function selectNode(id, additive) {
+    if (additive) {
       if (state.selected.has(id)) { state.selected.delete(id); } else { state.selected.add(id); }
     } else if (!state.selected.has(id)) {
       state.selected = new Set([id]);
     }
-    render();
-    beginDrag(event, id);
-  });
-
-  layerNodes.addEventListener("dblclick", function (event) {
-    var group = event.target.closest ? event.target.closest("g.node") : null;
-    if (!group) { return; }
-    event.preventDefault();
-    beginEdit(parseInt(group.getAttribute("data-id"), 10));
-  });
+    state.selected.forEach(function (selectedId) {
+      var entry = state.dom.get(selectedId);
+      if (!entry) { return; }
+      var node = state.nodes.get(selectedId);
+      var cls = "node" + (state.selected.has(selectedId) ? " selected" : "") +
+        (node && node.collapsed ? " collapsed" : "");
+      if (entry.last.cls !== cls) { entry.g.setAttribute("class", cls); entry.last.cls = cls; }
+    });
+    updateStatus();
+  }
 
   function beginDrag(event, id) {
     var ids = [id].concat(descendantIds(id));
@@ -350,23 +587,69 @@
     });
     drag = {
       id: id,
+      pointerId: event.pointerId,
       ids: ids,
       origins: origins,
       startX: event.clientX,
       startY: event.clientY,
-      moved: false
+      lastX: event.clientX,
+      lastY: event.clientY,
+      delta: { x: 0, y: 0 },
+      raf: null
     };
+    state.draggingId = id;
+    var entry = state.dom.get(id);
+    if (entry) {
+      layerNodes.appendChild(entry.g);  // paint on top while dragging
+      var cls = entry.g.getAttribute("class") + " dragging-node";
+      entry.g.setAttribute("class", cls);
+      entry.last.cls = cls;
+    }
     svg.classList.add("dragging");
+  }
+
+  function scheduleDrag(event) {
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    if (drag.raf) { return; }
+    drag.raf = requestAnimationFrame(applyDrag);
+  }
+
+  function applyDrag() {
+    if (!drag) { return; }
+    drag.raf = null;
+    var zoom = state.viewport.z;
+    var dx = (drag.lastX - drag.startX) / zoom;
+    var dy = (drag.lastY - drag.startY) / zoom;
+    drag.delta = { x: dx, y: dy };
+    drag.ids.forEach(function (id) {
+      var origin = drag.origins.get(id);
+      if (!origin) { return; }
+      var pos = { x: origin.x + dx, y: origin.y + dy };
+      state.positions.set(id, pos);
+      var entry = state.dom.get(id);
+      if (entry) {
+        applyNodeTransform(entry, pos);
+      }
+      refreshEdgesFor(id);
+    });
   }
 
   function finishDrag(event) {
     var current = drag;
     drag = null;
+    state.draggingId = null;
     svg.classList.remove("dragging");
     if (!current) { return; }
-    var dx = (event.clientX - current.startX) / state.viewport.z;
-    var dy = (event.clientY - current.startY) / state.viewport.z;
-    if (Math.abs(dx) < 3 && Math.abs(dy) < 3) { return; }
+    var entry = state.dom.get(current.id);
+    if (entry) {
+      var cls = entry.g.getAttribute("class").replace(" dragging-node", "");
+      entry.g.setAttribute("class", cls);
+      entry.last.cls = cls;
+    }
+    var dx = current.delta.x;
+    var dy = current.delta.y;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) { return; }
 
     var target = document.elementFromPoint(event.clientX, event.clientY);
     var targetGroup = target && target.closest ? target.closest("g.node") : null;
@@ -374,29 +657,22 @@
       var targetId = parseInt(targetGroup.getAttribute("data-id"), 10);
       if (targetId !== current.id && descendantIds(current.id).indexOf(targetId) === -1) {
         pushHistory();
-        api("PATCH", "/api/nodes/" + current.id, { parent_id: targetId })
-          .then(function (node) {
-            state.nodes.set(node.id, node);
-            return load();
-          })
-          .catch(function (err) { setStatus(err.message); });
+        mutate("PATCH", "/api/nodes/" + current.id, { parent_id: targetId });
         return;
       }
     }
-    pushHistory();
-    current.ids.forEach(function (nodeId) {
-      var node = state.nodes.get(nodeId);
-      if (!node) { return; }
-      var origin = current.origins.get(nodeId);
-      if (!origin) { return; }
-      api("PATCH", "/api/nodes/" + nodeId, {
-        pos_x: (node.pos_x || 0) + dx,
-        pos_y: (node.pos_y || 0) + dy
-      }).then(function (updated) {
-        state.nodes.set(updated.id, updated);
-        return load();
-      }).catch(function (err) { setStatus(err.message); });
+
+    // One request for the whole dragged branch.
+    var items = current.ids.map(function (id) {
+      var node = state.nodes.get(id);
+      return {
+        id: id,
+        pos_x: (node && node.pos_x ? node.pos_x : 0) + dx,
+        pos_y: (node && node.pos_y ? node.pos_y : 0) + dy
+      };
     });
+    pushHistory();
+    mutate("PATCH", "/api/maps/" + MAP_ID + "/nodes/positions", { items: items });
   }
 
   /* ------------------------------------------------------------------ */
@@ -412,11 +688,12 @@
     editingId = id;
     var svgRect = svg.getBoundingClientRect();
     var wrapRect = canvasWrap.getBoundingClientRect();
-    var left = svgRect.left - wrapRect.left + pos.x * state.viewport.z - NODE_W / 2 * state.viewport.z;
-    var top = svgRect.top - wrapRect.top + pos.y * state.viewport.z - NODE_H / 2 * state.viewport.z;
+    var left = svgRect.left - wrapRect.left + (pos.x - NODE_W / 2) * state.viewport.z;
+    var top = svgRect.top - wrapRect.top + (pos.y - NODE_H / 2) * state.viewport.z;
     editorInput.style.left = Math.round(left) + "px";
     editorInput.style.top = Math.round(top) + "px";
     editorInput.style.width = Math.round(NODE_W * state.viewport.z) + "px";
+    editorInput.style.height = Math.round(NODE_H * state.viewport.z) + "px";
     editorInput.value = node.text;
     editorInput.hidden = false;
     editorInput.focus();
@@ -432,12 +709,15 @@
     var node = state.nodes.get(id);
     if (!node || !value || value === node.text) { return; }
     pushHistory();
-    api("PATCH", "/api/nodes/" + id, { text: value })
-      .then(function (updated) {
-        state.nodes.set(updated.id, updated);
-        render();
-      })
-      .catch(function (err) { setStatus(err.message); });
+    mutate("PATCH", "/api/nodes/" + id, { text: value }, function () {
+      node.text = value;
+      var entry = state.dom.get(id);
+      if (entry) {
+        entry.text.textContent = truncate(value, 22);
+        entry.title.textContent = value;
+        entry.last.label = truncate(value, 22);
+      }
+    });
   }
 
   editorInput.addEventListener("keydown", function (event) {
@@ -445,6 +725,13 @@
     if (event.key === "Escape") { editingId = null; editorInput.hidden = true; }
   });
   editorInput.addEventListener("blur", commitEdit);
+
+  layerNodes.addEventListener("dblclick", function (event) {
+    var group = event.target.closest ? event.target.closest("g.node") : null;
+    if (!group) { return; }
+    event.preventDefault();
+    beginEdit(parseInt(group.getAttribute("data-id"), 10));
+  });
 
   /* ------------------------------------------------------------------ */
   /* mutations                                                          */
@@ -457,34 +744,45 @@
 
   function addChild() {
     var node = selectedNode();
-    var root = rootNode();
-    var parent = node || root;
+    var parent = node || rootNode();
     if (!parent) { return; }
     pushHistory();
+    var tempId = optimisticAdd(parent.id, "New idea");
     api("POST", "/api/maps/" + MAP_ID + "/nodes", { parent_id: parent.id, text: "New idea" })
-      .then(function (created) {
-        state.nodes.set(created.id, created);
-        state.selected = new Set([created.id]);
-        return load();
+      .then(function (payload) {
+        if (payload && payload.node) { promoteTemp(tempId, payload.node); }
+        applyServerState(payload);
+        state.selected = new Set([payload && payload.node ? payload.node.id : tempId]);
+        syncDom();
       })
-      .catch(function (err) { setStatus(err.message); });
+      .catch(function (err) {
+        setStatus(err.message);
+        removeLocal(tempId);
+        load();
+      });
   }
 
   function addSibling() {
     var node = selectedNode();
     if (!node) { return; }
     pushHistory();
+    var tempId = optimisticAdd(node.parent_id, "New idea", (node.sort_order || 0) + 1);
     api("POST", "/api/maps/" + MAP_ID + "/nodes", {
       parent_id: node.parent_id,
       text: "New idea",
       sort_order: (node.sort_order || 0) + 1
     })
-      .then(function (created) {
-        state.nodes.set(created.id, created);
-        state.selected = new Set([created.id]);
-        return load();
+      .then(function (payload) {
+        if (payload && payload.node) { promoteTemp(tempId, payload.node); }
+        applyServerState(payload);
+        state.selected = new Set([payload && payload.node ? payload.node.id : tempId]);
+        syncDom();
       })
-      .catch(function (err) { setStatus(err.message); });
+      .catch(function (err) {
+        setStatus(err.message);
+        removeLocal(tempId);
+        load();
+      });
   }
 
   function deleteSelected() {
@@ -492,63 +790,53 @@
     if (!node) { return; }
     if (!window.confirm('Delete "' + node.text + '" and its children?')) { return; }
     pushHistory();
+    removeLocal(node.id);
+    syncDom();
     api("DELETE", "/api/nodes/" + node.id)
-      .then(function () {
-        state.selected = new Set();
-        return load();
-      })
-      .catch(function (err) { setStatus(err.message); });
+      .then(function (payload) { applyServerState(payload); })
+      .catch(function (err) { setStatus(err.message); load(); });
   }
 
   function toggleCollapse() {
     var node = selectedNode();
     if (!node) { return; }
     pushHistory();
-    api("PATCH", "/api/nodes/" + node.id, { collapsed: !node.collapsed })
-      .then(function (updated) {
-        state.nodes.set(updated.id, updated);
-        return load();
-      })
-      .catch(function (err) { setStatus(err.message); });
+    var collapsed = !node.collapsed;
+    node.collapsed = collapsed;
+    descendantIds(node.id).forEach(function (id) {
+      if (collapsed) { state.positions.delete(id); }
+    });
+    syncDom();
+    api("PATCH", "/api/nodes/" + node.id, { collapsed: collapsed })
+      .then(function (payload) { applyServerState(payload); })
+      .catch(function (err) { setStatus(err.message); load(); });
   }
 
   function applyColor(field, value) {
-    state.selected.forEach(function (id) {
-      var payload = {};
-      payload[field] = value;
-      api("PATCH", "/api/nodes/" + id, payload)
-        .then(function (updated) { state.nodes.set(updated.id, updated); })
-        .catch(function (err) { setStatus(err.message); });
-    });
-    setTimeout(load, 120);
+    var ids = Array.from(state.selected);
+    if (!ids.length) { return; }
+    pushHistory();
+    if (ids.length === 1) {
+      mutate("PATCH", "/api/nodes/" + ids[0], { color: value });
+      return;
+    }
+    Promise.all(ids.map(function (id) {
+      return api("PATCH", "/api/nodes/" + id, { color: value });
+    })).then(function () { return load(); }).catch(function (err) { setStatus(err.message); });
   }
 
   function undo() {
     if (!state.undo.length) { return; }
     var snap = state.undo.pop();
     state.redo.push(snapshot());
-    restore(snap);
+    mutate("PUT", "/api/maps/" + MAP_ID + "/tree", { title: snap.title, root: snap.tree });
   }
 
   function redo() {
     if (!state.redo.length) { return; }
     var snap = state.redo.pop();
     state.undo.push(snapshot());
-    restore(snap);
-  }
-
-  function restore(snap) {
-    api("PUT", "/api/maps/" + MAP_ID + "/tree", { title: snap.title, root: snap.tree })
-      .then(function () { return load(); })
-      .catch(function (err) { setStatus(err.message); });
-  }
-
-  function saveViewport() {
-    api("PATCH", "/api/maps/" + MAP_ID, {
-      viewport_x: state.viewport.x,
-      viewport_y: state.viewport.y,
-      viewport_zoom: state.viewport.z
-    }).catch(function () { /* viewport persistence is best effort */ });
+    mutate("PUT", "/api/maps/" + MAP_ID + "/tree", { title: snap.title, root: snap.tree });
   }
 
   /* ------------------------------------------------------------------ */
@@ -566,7 +854,8 @@
 
   function exportPng() {
     if (!state.positions.size) { return; }
-    var xs = [], ys = [];
+    var xs = [];
+    var ys = [];
     state.positions.forEach(function (pos) { xs.push(pos.x); ys.push(pos.y); });
     var minX = Math.min.apply(null, xs) - NODE_W / 2 - 20;
     var minY = Math.min.apply(null, ys) - NODE_H / 2 - 20;
@@ -581,9 +870,7 @@
     if (cloneViewport) {
       cloneViewport.setAttribute("transform", "translate(" + -minX + "," + -minY + ") scale(1)");
     }
-    var background = svgEl("rect", {
-      "x": 0, "y": 0, "width": width, "height": height, "fill": "#ffffff"
-    });
+    var background = svgEl("rect", { "x": 0, "y": 0, "width": width, "height": height, "fill": "#ffffff" });
     clone.insertBefore(background, clone.firstChild);
 
     var xml = new XMLSerializer().serializeToString(clone);
@@ -598,9 +885,8 @@
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      var name = (state.map ? state.map.title : "mindmap") + ".png";
       var link = document.createElement("a");
-      link.download = name;
+      link.download = (state.map ? state.map.title : "mindmap") + ".png";
       link.href = canvas.toDataURL("image/png");
       document.body.appendChild(link);
       link.click();
@@ -626,12 +912,17 @@
   on("btn-collapse", toggleCollapse);
   on("btn-undo", undo);
   on("btn-redo", redo);
-  on("btn-zoom-in", function () { zoomAt(svg.getBoundingClientRect().left + 40, svg.getBoundingClientRect().top + 40, 1.2); });
-  on("btn-zoom-out", function () { zoomAt(svg.getBoundingClientRect().left + 40, svg.getBoundingClientRect().top + 40, 1 / 1.2); });
+  on("btn-zoom-in", function () {
+    var rect = svg.getBoundingClientRect();
+    zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1.2);
+  });
+  on("btn-zoom-out", function () {
+    var rect = svg.getBoundingClientRect();
+    zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1 / 1.2);
+  });
   on("btn-fit", fit);
   on("btn-grid", function () {
-    state.grid = !state.grid;
-    svg.classList.toggle("grid", state.grid);
+    svg.classList.toggle("grid");
   });
   on("btn-export-json", function () {
     download("/api/maps/" + MAP_ID + "/export.json", (state.map ? state.map.title : "mindmap") + ".json");
@@ -646,10 +937,6 @@
   if (colorNode) {
     colorNode.addEventListener("change", function () { applyColor("color", colorNode.value); });
   }
-  var colorEdge = document.getElementById("color-edge");
-  if (colorEdge) {
-    colorEdge.addEventListener("change", function () { applyColor("edge_color", colorEdge.value); });
-  }
 
   document.addEventListener("keydown", function (event) {
     if (document.activeElement === editorInput) { return; }
@@ -660,37 +947,41 @@
       return;
     }
     if (meta && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); return; }
-    if (meta && event.key.toLowerCase() === "s") { event.preventDefault(); saveViewport(); return; }
+    if (meta && event.key.toLowerCase() === "s") { event.preventDefault(); scheduleViewportSave(); return; }
     if (meta) { return; }
     if (event.key === "Tab") { event.preventDefault(); addChild(); return; }
     if (event.key === "Enter") { event.preventDefault(); addSibling(); return; }
     if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); deleteSelected(); }
   });
 
-  window.addEventListener("beforeunload", saveViewport);
+  window.addEventListener("beforeunload", function () {
+    if (saveTimer) { clearTimeout(saveTimer); }
+    api("PATCH", "/api/maps/" + MAP_ID, {
+      viewport_x: state.viewport.x,
+      viewport_y: state.viewport.y,
+      viewport_zoom: state.viewport.z
+    }).catch(function () { /* best effort */ });
+  });
 
   /* ------------------------------------------------------------------ */
   /* boot                                                               */
   /* ------------------------------------------------------------------ */
 
   function load() {
-    return api("GET", "/api/maps/" + MAP_ID).then(function (data) {
-      state.map = data.map;
-      state.nodes.clear();
-      data.nodes.forEach(function (node) { state.nodes.set(node.id, node); });
-      state.positions.clear();
-      Object.keys(data.positions || {}).forEach(function (key) {
-        state.positions.set(parseInt(key, 10), data.positions[key]);
-      });
-      state.viewport = {
-        x: data.map.viewport_x || 0,
-        y: data.map.viewport_y || 0,
-        z: data.map.viewport_zoom || 1
-      };
-      render();
+    return api("GET", "/api/maps/" + MAP_ID).then(function (payload) {
+      applyServerState(payload);
       if (!state.viewport.x && !state.viewport.y && state.viewport.z === 1) { fit(); }
     });
   }
+
+  // Debug handle: lets you inspect the editor from the browser console.
+  window.mindmap = {
+    state: state,
+    get drag() { return drag; },
+    get pan() { return pan; },
+    reload: load,
+    api: api
+  };
 
   load().catch(function (err) { setStatus("Could not load map: " + err.message); });
 })();

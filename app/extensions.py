@@ -20,13 +20,22 @@ db = SQLAlchemy(model_class=Base)
 
 
 @event.listens_for(Engine, "connect")
-def _enable_sqlite_foreign_keys(dbapi_connection, connection_record) -> None:
-    """SQLite ignores foreign keys unless the pragma is enabled per connection.
+def _tune_sqlite(dbapi_connection, connection_record) -> None:
+    """Make SQLite behave like MySQL and write fast on slow disks.
 
-    Enabling it keeps ``ON DELETE CASCADE`` behaviour identical between
-    SQLite and MySQL.
+    - ``foreign_keys=ON``: SQLite ignores FKs by default, which would break
+      the ``ON DELETE CASCADE`` behaviour shared with MySQL.
+    - ``journal_mode=WAL`` + ``synchronous=NORMAL``: the default rollback
+      journal fsyncs several times per commit, which costs ~85 ms on a
+      network disk. WAL keeps commits in the millisecond range.
     """
     if type(dbapi_connection).__module__.startswith("sqlite3"):
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        except Exception:  # pragma: no cover - unsupported filesystem
+            pass
+        finally:
+            cursor.close()

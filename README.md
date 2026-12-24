@@ -16,8 +16,9 @@ deploy it.
 | Area | What you get |
 | --- | --- |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
-| Styling | Per-node fill colour, border and text colour, **per-connector line colour** |
+| Automatic colours | Every node gets a pastel fill and a **matching coloured connector** - automatically, never by hand. Changing a node fill re-derives its line colour |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
+| Touch | One finger pans, one finger on a node moves it, two fingers pinch to zoom |
 | Inline editing | Double-click a node to rename it without leaving the canvas |
 | Persistence | Every change is written to the database immediately; viewport position is restored on reload |
 | Undo/redo | Snapshot based, restores the whole tree through the API |
@@ -34,6 +35,22 @@ python3 -m venv .venv
 ```
 
 The database file (`mindmap.db`) is created automatically on first run.
+
+## Accessing it from another device (tablet, phone)
+
+Bind the server to every interface and reach it through the machine's LAN
+address:
+
+```bash
+HOST=0.0.0.0 PORT=5000 .venv/bin/python wsgi.py
+```
+
+Then open `http://<your-lan-ip>:5000` on the other device. Check the address
+with `hostname -I` or `ip route get 1.1.1.1`.
+
+> The app has **no authentication**: anyone on the same network can read and
+> delete your maps. Keep it on a trusted WiFi, or put it behind a reverse proxy
+> with basic auth.
 
 ## MySQL (remote deployment)
 
@@ -119,3 +136,23 @@ odd/tasks/         feature document with the task breakdown
 - **One schema for two engines.** Only portable column types are used, and
   `ON DELETE CASCADE` is enforced through a SQLite pragma so the behaviour
   matches MySQL.
+- **The browser never rebuilds the canvas.** SVG elements are keyed by node id
+  and reused; a change updates attributes instead of recreating the DOM. That
+  is what makes dragging cheap (measured 12 ms per move against 30 ms for a
+  naive full re-render, with 43 nodes).
+- **One request per change.** Mutating endpoints answer with the whole map
+  (nodes + computed layout), so the client never needs a second round trip.
+- **Optimistic UI.** Adding, deleting or collapsing a node updates the canvas
+  immediately; the server confirms afterwards.
+- **SQLite runs in WAL mode.** The default rollback journal fsyncs several
+  times per commit (~85 ms on a network disk); WAL brings it to ~0.3 ms.
+
+## Debugging
+
+The editor exposes a small handle in the browser console:
+
+```js
+mindmap.state     // nodes, positions, selection, viewport
+mindmap.drag      // active drag (null when idle)
+mindmap.reload()  // refetch the map
+```

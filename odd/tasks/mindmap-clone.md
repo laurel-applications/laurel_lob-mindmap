@@ -76,6 +76,12 @@ Explicit requirements from the user:
 | Tests | pytest + pytest-cov, gate `--cov-fail-under=90` on `app/` | Enforces the user's coverage requirement |
 | TDD mode | Enabled by explicit user request | Runner: `.venv/bin/python -m pytest` |
 | Delivery strategy | Local feature branch, work-unit commits, no PR | No remote configured; 400-line PR budget not applicable without a remote |
+| Branch colours | Assigned automatically from a hue palette (`app/colors.py`) | The user must never pick connector colours by hand |
+| Rendering | Keyed SVG elements reused across updates | Rebuilding the DOM per frame was the main source of lag |
+| Mutations | One request each; the endpoint returns the whole map | Removes the second round trip the old client needed |
+| Feel | Optimistic UI for add/delete/collapse | The canvas reacts before the server answers |
+| Input | Pointer events with pinch zoom | The tool has to work on a tablet |
+| SQLite | WAL journal + `synchronous=NORMAL` | The default journal fsyncs ~85 ms per commit on a network disk |
 
 ### Data model
 
@@ -182,8 +188,46 @@ slices.
   Layout bug found and fixed during the first test run: inner nodes were not
   centred on their subtree block, and the first root was not anchored at the
   origin. Both fixed in `app/layout.py`.
-- 2026-12-21: feature closed. Four work-unit commits on `main`
+- 2026-12-21: feature closed. Five work-unit commits on `main`
   (`feat/mindmap-editor` points at the same commit).
+
+## Iteration 2 - fluidity, automatic colours, LAN access
+
+Requested after the first delivery: "iterate a few more times so it feels
+smoother", "the connection colours are random, I don't want to set them by
+hand" and "it feels slow", plus running it on a LAN port for tablet testing.
+
+- [x] **Automatic branch colours.** `app/colors.py` derives a pastel fill and a
+      matching saturated connector colour from a hue palette seeded by the
+      node id. A node's connector always shares its hue; changing a fill by
+      hand re-derives the line colour. The manual line picker was removed.
+- [x] **Keyed rendering.** SVG elements are stored per node id and updated in
+      place; the canvas is no longer emptied and rebuilt on every change.
+- [x] **One request per change.** Node endpoints now answer with the whole map
+      (nodes + layout), so the client never issues a follow-up GET.
+- [x] **Optimistic UI.** Add / delete / collapse update the canvas at once;
+      the server response reconciles the state.
+- [x] **Pointer events.** Mouse, touch and pinch; `touch-action: none` on the
+      canvas; larger toolbar targets.
+- [x] **SQLite in WAL mode.** `PRAGMA journal_mode=WAL` +
+      `synchronous=NORMAL`: commits went from ~85 ms to ~0.3 ms on this host.
+- [x] **Bug caught by the browser test.** The rewrite dropped the `data-id`
+      attribute on the node group, so `parseInt(null)` produced `NaN` and
+      selection, dragging and inline editing were all dead. Found with a
+      headless Chromium probe, not by the Python tests.
+- [x] **LAN access.** The server binds `0.0.0.0` so the tablet can reach it
+      at `http://192.168.20.30:5000` (also over Tailscale).
+
+### Measured (headless Chromium, CDP Performance metrics, 43 nodes, 120 drag moves)
+
+| Metric | Before | After |
+| --- | --- | --- |
+| CPU per drag move | 29.6 ms | **12.0 ms** (2.5x cheaper) |
+| Layout time for the drag | 554 ms | **69 ms** (8x cheaper) |
+| Style recalc for the drag | 645 ms | **330 ms** |
+| POST add node (network disk) | 110 ms | **39 ms** (WAL) |
+| Add node perceived latency | 241 ms | **~10 ms** (optimistic) |
+| DOM rebuilt on update | yes | **no** (probe attribute survives) |
 
 ## Verification evidence
 

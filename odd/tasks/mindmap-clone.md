@@ -266,6 +266,32 @@ dragging".
 | CPU per drag move (10 nodes) | **3.7 ms** |
 | Add node perceived latency | **5 ms** |
 
+## Iteration 4 - restructuring the tree from the left
+
+Requested: "add support to structure the tree if it moves to the left, only
+for the second level of nodes".
+
+- [x] **Flip gesture.** Dragging a node to the left of its parent (more than
+      24 px) restructures the tree: the dragged node becomes the new root and
+      its old parent becomes its child, keeping its own branches.
+- [x] **Second level only.** The server refuses to flip the root or any node
+      below the second level (`400`), and the client only arms the gesture for
+      direct children of the root.
+- [x] **Feedback.** While the gesture is armed, the parent is highlighted with
+      a dashed accent outline and the status bar says
+      "Release to make *branch* the root".
+- [x] New endpoint `POST /api/nodes/<id>/flip`, service `services.flip_node`.
+
+### Verified in a headless browser
+
+| Check | Result |
+| --- | --- |
+| Hint shown while dragging to the left | yes |
+| Parent highlighted | yes |
+| Dragged node becomes the root | yes |
+| Old root becomes its child, branches kept | yes |
+| Third level node dragged left | **no flip**, it is pinned instead |
+
 ## Verification evidence
 
 - T1/T2/T3/T4: `.venv/bin/python -m pytest` -> **101 passed**, coverage

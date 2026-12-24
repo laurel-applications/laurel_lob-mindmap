@@ -17,6 +17,7 @@ deploy it.
 | --- | --- |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
 | Free placement | Drag any node and it is **pinned exactly where you drop it** - the whole branch follows it, connectors included, and the position survives a reload |
+| Restructure | Drag a **second level** node to the left of its parent and it becomes the new root; the old root becomes its child and keeps its branches |
 | Automatic colours | Every node gets a pastel fill and a **matching coloured connector** - automatically, never by hand. Changing a node fill re-derives its line colour |
 | Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
@@ -152,6 +153,9 @@ odd/tasks/         feature document with the task breakdown
   A node the user drags becomes **pinned** and keeps the absolute position it
   was dropped on; every other node follows its parent. `Auto-arrange` releases
   all pins and hands the map back to the automatic layout.
+- **Restructuring is limited to the second level.** Only a direct child of the
+  root may become the new root (`POST /api/nodes/<id>/flip`). Deeper levels
+  keep their hierarchy, because inverting them would scramble the map.
 - **The theme re-tunes the nodes.** Colours travel as CSS variables
   (`--node-fill`, `--node-text`) and the dark theme re-mixes them, so a pastel
   card becomes a deep tinted card instead of a white slab on a dark canvas.

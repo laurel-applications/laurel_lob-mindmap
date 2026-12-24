@@ -42,10 +42,12 @@ def _normalise(nodes) -> list[dict]:
                 "id": int(get("id")),
                 "parent_id": int(parent_id) if parent_id is not None else None,
                 "sort_order": int(get("sort_order") or 0),
+                "text": str(get("text") or ""),
                 "pos_x": float(get("pos_x") or 0.0),
                 "pos_y": float(get("pos_y") or 0.0),
                 "pinned": bool(get("pinned")),
                 "side": int(get("side") or 0),
+                "y_offset": float(get("y_offset") or 0.0),
                 "collapsed": bool(get("collapsed")),
             }
         )
@@ -100,22 +102,61 @@ def _block_height(kids, children, by_id, memo) -> float:
     return total
 
 
-def _place(node_id, x, top, children, by_id, memo, positions, direction) -> None:
+def _place(node_id, x, top, children, by_id, memo, positions, direction,
+           use_offset=True) -> None:
     """Place a node and its subtree inside the relative tree frame."""
     node = by_id[node_id]
     # A node is centred on the block it occupies: for a leaf that is its own
     # height, for an inner node the whole subtree block.
-    positions[node_id] = (x, top + memo[node_id] / 2.0)
+    base_y = top + memo[node_id] / 2.0
+    y = base_y
+    if use_offset and node["y_offset"]:
+        # An explicit vertical placement wins over the computed one; the
+        # subtree travels with it.
+        y = node["y_offset"]
+    positions[node_id] = (x, y)
     kids = children.get(node_id, [])
     if not kids:
         return
     kids_total = sum(_measure(kid["id"], children, by_id, memo) for kid in kids)
     kids_total += V_GAP * (len(kids) - 1)
-    child_top = top + (memo[node_id] - kids_total) / 2.0
-    step = direction * (NODE_WIDTH + H_GAP)
+    child_top = top + (memo[node_id] - kids_total) / 2.0 + (y - base_y)
+    step = direction * _horizontal_step(node)
     for kid in kids:
         _place(kid["id"], x + step, child_top, children, by_id, memo, positions, direction)
         child_top += _measure(kid["id"], children, by_id, memo) + V_GAP
+
+
+def _place_side(kids, children, by_id, memo, positions, direction, x, origin) -> None:
+    """Stack the branches of one side.
+
+    A branch may ask for a vertical offset (``y_offset``). The offset is
+    honoured, but a branch is never allowed to overlap the previous one: when
+    the requested spot is taken, it is pushed down until it fits.
+    """
+    cursor = origin
+    for kid in kids:
+        height = _measure(kid["id"], children, by_id, memo)
+        if kid["y_offset"]:
+            top = kid["y_offset"] - height / 2.0
+            if top < cursor:
+                top = cursor
+        else:
+            top = cursor
+        _place(kid["id"], x, top, children, by_id, memo, positions, direction,
+               use_offset=False)
+        cursor = top + height + V_GAP
+
+
+def _horizontal_step(node) -> float:
+    """How far a child sits from its parent.
+
+    A multiline block is reached with a short horizontal line, so it needs
+    much less room than a single line label.
+    """
+    if "\n" in (node.get("text") or ""):
+        return 46.0
+    return NODE_WIDTH + H_GAP
 
 
 def assign_sides(kids, children, by_id, root) -> dict[int, int]:
@@ -173,17 +214,11 @@ def relative_layout(nodes) -> dict[int, tuple[float, float]]:
         left_block = _block_height(left, children, by_id, memo)
         total = max(right_block, left_block, NODE_HEIGHT)
 
-        top = -total / 2.0
-        for kid in right:
-            _measure(kid["id"], children, by_id, memo)
-            _place(kid["id"], NODE_WIDTH + H_GAP, top, children, by_id, memo, positions, RIGHT)
-            top += _measure(kid["id"], children, by_id, memo) + V_GAP
-
-        top = -total / 2.0
-        for kid in left:
-            _measure(kid["id"], children, by_id, memo)
-            _place(kid["id"], -(NODE_WIDTH + H_GAP), top, children, by_id, memo, positions, LEFT)
-            top += _measure(kid["id"], children, by_id, memo) + V_GAP
+        origin = -total / 2.0
+        _place_side(right, children, by_id, memo, positions, RIGHT,
+                    NODE_WIDTH + H_GAP, origin)
+        _place_side(left, children, by_id, memo, positions, LEFT,
+                    -(NODE_WIDTH + H_GAP), origin)
     else:
         total = NODE_HEIGHT
 

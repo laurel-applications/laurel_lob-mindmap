@@ -216,6 +216,8 @@ def update_node(node: Node, payload: dict) -> Node:
         node.pinned = bool(payload["pinned"])
     if "side" in payload and payload["side"] is not None:
         node.side = int(payload["side"])
+    if "y_offset" in payload and payload["y_offset"] is not None:
+        node.y_offset = float(payload["y_offset"])
     for field in ("pos_x", "pos_y"):
         if field in payload and payload[field] is not None:
             setattr(node, field, float(payload[field]))
@@ -283,10 +285,12 @@ def layout_for_map(mind_map: MindMap) -> dict[int, tuple[float, float]]:
             "id": n.id,
             "parent_id": n.parent_id,
             "sort_order": n.sort_order,
+            "text": n.text,
             "pos_x": n.pos_x,
             "pos_y": n.pos_y,
             "pinned": n.pinned,
             "side": n.side,
+            "y_offset": n.y_offset,
             "collapsed": n.collapsed,
         }
         for n in mind_map.nodes
@@ -415,6 +419,89 @@ def import_map(payload: dict) -> MindMap:
         )
     db.session.commit()
     return mind_map
+
+
+def import_spec(payload: dict) -> MindMap:
+    """Create a map from the radial mind map specification format.
+
+    Expected shape::
+
+        {"label": "Mi vida", "branches": [
+            {"label": "...", "side": "left", "yOffset": -350, "color": "#84CC16",
+             "children": [{"label": "...", "children": [...]}]}
+        ]}
+
+    Every node inherits the colour of its main branch, which is what the
+    connectors and the junction circles are painted with.
+    """
+    label = str(payload.get("label") or "Untitled map")
+    branches = payload.get("branches") or []
+    if not isinstance(branches, list):
+        raise ServiceError("branches must be a list")
+
+    mind_map = MindMap(title=label)
+    db.session.add(mind_map)
+    db.session.flush()
+    root = Node(
+        map_id=mind_map.id,
+        text=label,
+        color=DEFAULT_EDGE_COLOR,
+        text_color=DEFAULT_TEXT_COLOR,
+        edge_color=DEFAULT_EDGE_COLOR,
+        sort_order=0,
+    )
+    mind_map.nodes.append(root)
+    db.session.flush()
+
+    for index, branch in enumerate(branches):
+        if not isinstance(branch, dict):
+            raise ServiceError("every branch must be an object")
+        _import_branch(mind_map, root, branch, index)
+
+    db.session.commit()
+    return mind_map
+
+
+def _import_branch(mind_map: MindMap, parent: Node, data: dict, index: int) -> Node:
+    side = -1 if str(data.get("side", "")).strip().lower() == "left" else 1
+    color = str(data.get("color") or DEFAULT_EDGE_COLOR)
+    node = Node(
+        map_id=mind_map.id,
+        text=str(data.get("label") or ""),
+        color=color,
+        text_color=DEFAULT_TEXT_COLOR,
+        edge_color=color,
+        side=side,
+        y_offset=float(data.get("yOffset") or 0.0),
+        sort_order=index,
+    )
+    node.parent = parent
+    mind_map.nodes.append(node)
+    db.session.flush()
+    for child_index, child in enumerate(data.get("children") or []):
+        if not isinstance(child, dict):
+            raise ServiceError("every child must be an object")
+        _import_child(mind_map, node, child, color, child_index)
+    return node
+
+
+def _import_child(mind_map: MindMap, parent: Node, data: dict, color: str, index: int) -> Node:
+    node = Node(
+        map_id=mind_map.id,
+        text=str(data.get("label") or ""),
+        color=color,
+        text_color=DEFAULT_TEXT_COLOR,
+        edge_color=color,
+        sort_order=index,
+    )
+    node.parent = parent
+    mind_map.nodes.append(node)
+    db.session.flush()
+    for child_index, child in enumerate(data.get("children") or []):
+        if not isinstance(child, dict):
+            raise ServiceError("every child must be an object")
+        _import_child(mind_map, node, child, color, child_index)
+    return node
 
 
 def _build_node_tree(mind_map: MindMap, data: dict, parent: Node | None) -> Node:

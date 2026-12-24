@@ -113,7 +113,7 @@ def test_create_node_assigns_colours_automatically(db_session, sample_map):
 
     assert node.color != DEFAULT_NODE_COLOR
     assert node.edge_color != DEFAULT_EDGE_COLOR
-    assert node.edge_color != node.color
+    assert node.edge_color == node.color
 
 
 def test_create_node_derives_the_line_colour_from_an_explicit_fill(db_session, sample_map):

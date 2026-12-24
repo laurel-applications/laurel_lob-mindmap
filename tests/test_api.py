@@ -163,8 +163,8 @@ def test_created_node_gets_an_automatic_line_colour(client, sample_map):
     node = payload["node"]
     assert node["color"] != "#FFFFFF"
     assert node["edge_color"] != "#FFFFFF"
-    # The line colour is a saturated version of the node fill.
-    assert node["edge_color"] != node["color"]
+    # The connector takes the colour of its node.
+    assert node["edge_color"] == node["color"]
 
 
 def test_create_node_without_parent_uses_the_root(client, sample_map):

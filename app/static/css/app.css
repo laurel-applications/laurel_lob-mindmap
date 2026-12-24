@@ -175,23 +175,23 @@ button.primary:hover { filter: brightness(1.07); }
   background-size: 24px 24px;
 }
 
-/* Node colours travel as CSS variables so the theme can re-tone them. */
-.node rect {
-  fill: var(--node-fill, #ffffff);
-  stroke: color-mix(in srgb, var(--node-fill, #ffffff) 68%, #1b2434);
-  stroke-width: 2;
-  rx: 10;
-}
-.node.selected rect { stroke-width: 3.5; }
+/* Nodes are free text: no boxes, no backgrounds. The junction circle marks
+   the point where a branch splits. */
 .node text {
-  font-size: 13px;
-  text-anchor: middle;
-  dominant-baseline: middle;
-  fill: var(--node-text, #1f2933);
-  pointer-events: none;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  pointer-events: auto;
   user-select: none;
+  -webkit-user-select: none;
+  paint-order: stroke;
 }
-.node.collapsed text { font-weight: 600; }
+
+.node circle {
+  pointer-events: none;
+}
+
+.node.selected text {
+  font-weight: 600;
+}
 
 .node {
   transition: transform 170ms cubic-bezier(0.22, 0.8, 0.3, 1);
@@ -222,7 +222,10 @@ button.primary:hover { filter: brightness(1.07); }
   stroke: color-mix(in srgb, var(--node-fill, #ffffff) 48%, #23304a);
 }
 [data-theme="dark"] .node text {
-  fill: color-mix(in srgb, var(--node-text, #1f2933) 10%, #f2f6fb);
+  fill: #e6edf6;
+}
+[data-theme="dark"] .node circle {
+  fill: #0b1220;
 }
 
 .badge {

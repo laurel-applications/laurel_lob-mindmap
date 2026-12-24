@@ -8,6 +8,17 @@
   var MAX_ZOOM = 4;
   var NEUTRAL_EDGE = "#94a3b8";
 
+  /* Mind map drawing rules */
+  var CIRCLE_R = 4.5;          // junction circle radius
+  var CIRCLE_GAP = 7;          // space between the circle and the label
+  var JUNCTION_WIDTH = 2.5;
+  var ROOT_FONT = 19;
+  var BRANCH_FONT = 14;
+  var LEAF_FONT = 13;
+  var ROOT_TEXT_COLOR = "#333333";
+  var BRANCH_TEXT_COLOR = "#333333";
+  var LEAF_TEXT_COLOR = "#3A3A3A";
+
   var root = document.getElementById("editor");
   if (!root) { return; }
   var MAP_ID = parseInt(root.getAttribute("data-map-id"), 10);
@@ -25,6 +36,7 @@
     nodes: new Map(),      // id -> node data
     positions: new Map(),  // id -> {x, y}
     children: new Map(),   // parentId -> [childId]
+    info: new Map(),       // id -> drawing info (level, direction, width...)
     dom: new Map(),        // id -> {g, rect, text, badge, last}
     edges: new Map(),      // childId -> path element
     selected: new Set(),
@@ -72,11 +84,6 @@
   }
 
   function clamp(value, low, high) { return Math.min(high, Math.max(low, value)); }
-
-  function truncate(text, max) {
-    text = text || "";
-    return text.length > max ? text.slice(0, max - 1) + "…" : text;
-  }
 
   /* ------------------------------------------------------------------ */
   /* theme                                                              */
@@ -194,7 +201,7 @@
   /* ------------------------------------------------------------------ */
 
   function nodeTransform(pos) {
-    return "translate(" + (pos.x - NODE_W / 2) + "," + (pos.y - NODE_H / 2) + ")";
+    return "translate(" + pos.x + "," + pos.y + ")";
   }
 
   // Moving a node through the CSS transform property keeps the change inside
@@ -203,77 +210,177 @@
     var transform = nodeTransform(pos);
     if (entry.last.transform === transform) { return; }
     entry.last.transform = transform;
-    entry.g.style.transform = "translate(" + (pos.x - NODE_W / 2) + "px," + (pos.y - NODE_H / 2) + "px)";
+    entry.g.style.transform = "translate(" + pos.x + "px," + pos.y + "px)";
   }
 
-  function edgePath(parentPos, childPos) {
-    var x1 = parentPos.x + NODE_W / 2;
-    var y1 = parentPos.y;
-    var x2 = childPos.x - NODE_W / 2;
-    var y2 = childPos.y;
-    var mid = (x1 + x2) / 2;
-    return "M " + x1 + " " + y1 + " C " + mid + " " + y1 + ", " + mid + " " + y2 + ", " + x2 + " " + y2;
+  function fontSizeFor(level) {
+    if (level === 0) { return ROOT_FONT; }
+    if (level === 1) { return BRANCH_FONT; }
+    return LEAF_FONT;
+  }
+
+  function textColorFor(level) {
+    if (level === 0) { return ROOT_TEXT_COLOR; }
+    if (level === 1) { return BRANCH_TEXT_COLOR; }
+    return LEAF_TEXT_COLOR;
+  }
+
+  function estimateWidth(text, size) {
+    var longest = 0;
+    String(text || "").split("\n").forEach(function (line) {
+      if (line.length > longest) { longest = line.length; }
+    });
+    return longest * size * 0.52;
+  }
+
+  function levelOf(node) {
+    var level = 0;
+    var current = node;
+    while (current && (current.parent_id !== null && current.parent_id !== undefined)) {
+      level++;
+      current = state.nodes.get(current.parent_id);
+    }
+    return level;
+  }
+
+  function directionOf(node) {
+    var current = node;
+    while (current) {
+      if (current.parent_id === null || current.parent_id === undefined) { return 0; }
+      if (current.side) { return current.side; }
+      current = state.nodes.get(current.parent_id);
+    }
+    return 1;
+  }
+
+  function nodeInfo(node) {
+    var level = levelOf(node);
+    var hasChildren = (state.children.get(node.id) || []).length > 0;
+    var size = fontSizeFor(level);
+    return {
+      level: level,
+      isRoot: level === 0,
+      dir: directionOf(node),
+      hasChildren: hasChildren,
+      size: size,
+      width: estimateWidth(node.text || "", size),
+      color: node.color || NEUTRAL_EDGE,
+      multiline: String(node.text || "").indexOf("\n") !== -1
+    };
   }
 
   function createNodeElement(node) {
     var group = svgEl("g", { "class": "node", "data-id": String(node.id) });
     var title = svgEl("title");
     title.textContent = node.text;
-    var rect = svgEl("rect", { "width": NODE_W, "height": NODE_H, "rx": 10 });
-    var text = svgEl("text", {
-      "x": NODE_W / 2, "y": NODE_H / 2, "font-size": 13,
-      "font-family": "Helvetica, Arial, sans-serif"
+    var circle = svgEl("circle", {
+      "cx": 0, "cy": 0, "r": CIRCLE_R, "fill": "#ffffff", "stroke-width": JUNCTION_WIDTH
     });
-    var badge = svgEl("text", {
-      "class": "badge", "x": NODE_W / 2, "y": NODE_H / 2 + 19, "font-size": 10,
-      "font-family": "Helvetica, Arial, sans-serif"
+    var text = svgEl("text", {
+      "dominant-baseline": "middle",
+      "font-family": "Helvetica Neue, Helvetica, Arial, sans-serif"
     });
     group.appendChild(title);
-    group.appendChild(rect);
+    group.appendChild(circle);
     group.appendChild(text);
-    group.appendChild(badge);
-    return { g: group, title: title, rect: rect, text: text, badge: badge, last: {} };
+    return { g: group, title: title, circle: circle, text: text, last: {} };
   }
 
-  function updateNodeElement(entry, node, pos) {
+  function updateNodeElement(entry, node, pos, info) {
     var last = entry.last;
-    var transform = nodeTransform(pos);
-    if (last.transform !== transform) {
-      applyNodeTransform(entry, pos);
-    }
-    if (last.fill !== node.color) {
-      entry.g.style.setProperty("--node-fill", node.color);
-      last.fill = node.color;
-    }
-    if (last.textColor !== node.text_color) {
-      entry.g.style.setProperty("--node-text", node.text_color);
-      last.textColor = node.text_color;
-    }
-    var label = truncate(node.text, 22);
-    if (last.label !== label) {
-      entry.text.textContent = label;
+    applyNodeTransform(entry, pos);
+
+    // The label: one tspan per line.
+    var lines = String(node.text || "").split("\n");
+    if (last.label !== node.text) {
+      while (entry.text.firstChild) { entry.text.removeChild(entry.text.firstChild); }
+      lines.forEach(function (line, index) {
+        var tspan = document.createElementNS(SVG_NS, "tspan");
+        tspan.setAttribute("x", "0");
+        tspan.setAttribute("dy", index === 0 ? "0" : String(info.size * 1.35));
+        tspan.textContent = line;
+        entry.text.appendChild(tspan);
+      });
       entry.title.textContent = node.text;
-      last.label = label;
+      last.label = node.text;
     }
-    var kids = childrenOf(node.id).length;
-    var collapsed = !!node.collapsed;
-    if (collapsed && kids) {
-      if (last.badge !== kids) { entry.badge.textContent = "+" + kids; last.badge = kids; }
-      entry.badge.removeAttribute("display");
-    } else if (last.badge !== 0) {
-      last.badge = 0;
-      entry.badge.setAttribute("display", "none");
+
+    // Where the label sits relative to the anchor. Everything is expressed in
+    // the node's own frame, so it does not move while the node is dragged.
+    var x = 0;
+    var anchor = "middle";
+    if (info.level > 0) {
+      if (info.hasChildren) {
+        x = -info.dir * (CIRCLE_R + CIRCLE_GAP);
+        anchor = info.dir > 0 ? "end" : "start";
+      } else {
+        anchor = info.dir > 0 ? "start" : "end";
+      }
     }
+    var y = -(lines.length - 1) * info.size * 1.35 / 2;
+
+    if (last.x !== x) { entry.text.setAttribute("x", x); last.x = x; }
+    if (last.y !== y) { entry.text.setAttribute("y", y); last.y = y; }
+    if (last.anchor !== anchor) { entry.text.setAttribute("text-anchor", anchor); last.anchor = anchor; }
+    if (last.size !== info.size) { entry.text.setAttribute("font-size", info.size); last.size = info.size; }
+    var weight = info.level === 0 ? "700" : "400";
+    if (last.weight !== weight) { entry.text.setAttribute("font-weight", weight); last.weight = weight; }
+    var fill = textColorFor(info.level);
+    if (last.fill !== fill) { entry.text.setAttribute("fill", fill); last.fill = fill; }
+
+    // The junction circle only exists where a branch splits. The central
+    // topic is plain text.
+    if (info.hasChildren && info.level > 0) {
+      if (last.circle !== true) {
+        entry.circle.removeAttribute("display");
+        last.circle = true;
+      }
+      if (last.stroke !== info.color) { entry.circle.setAttribute("stroke", info.color); last.stroke = info.color; }
+    } else if (last.circle !== false) {
+      entry.circle.setAttribute("display", "none");
+      last.circle = false;
+    }
+
     var cls = "node" + (state.selected.has(node.id) ? " selected" : "") +
-      (collapsed ? " collapsed" : "") + (state.draggingId === node.id ? " dragging-node" : "");
+      (node.collapsed ? " collapsed" : "") + (state.draggingId === node.id ? " dragging-node" : "");
     if (last.cls !== cls) { entry.g.setAttribute("class", cls); last.cls = cls; }
   }
 
-  function updateEdgeElement(path, node, parentPos, childPos) {
-    var d = edgePath(parentPos, childPos);
+  function curvePath(x1, y1, x2, y2) {
+    var mid = (x1 + x2) / 2;
+    return "M " + x1 + " " + y1 + " C " + mid + " " + y1 + ", " + mid + " " + y2 + ", " + x2 + " " + y2;
+  }
+
+  function linePath(x1, y1, x2, y2) {
+    return "M " + x1 + " " + y1 + " L " + x2 + " " + y2;
+  }
+
+  function updateEdgeElement(path, childInfo, parentInfo, parentPos, childPos) {
+    var dir = childInfo.dir || 1;
+    // The connector leaves the parent at the edge of its circle (or of the
+    // central label when the parent is the root).
+    var exitX = (parentInfo.hasChildren && !parentInfo.isRoot)
+      ? parentPos.x + dir * (CIRCLE_R + 1.5)
+      : parentPos.x + dir * (parentInfo.width / 2 + 2);
+    var exitY = parentPos.y;
+    var d;
+
+    if (childInfo.hasChildren) {
+      // The label of a branch sits between the parent and its junction circle,
+      // so the connector is broken around it.
+      var labelNear = childPos.x - dir * (CIRCLE_R + CIRCLE_GAP);
+      var labelFar = labelNear - dir * childInfo.width;
+      d = curvePath(exitX, exitY, labelFar, childPos.y) + " " +
+        linePath(labelNear, childPos.y, childPos.x - dir * CIRCLE_R, childPos.y);
+    } else if (childInfo.multiline) {
+      // A multiline block is reached with a short straight line.
+      d = linePath(exitX, exitY, childPos.x, childPos.y);
+    } else {
+      d = curvePath(exitX, exitY, childPos.x, childPos.y);
+    }
+
     if (path.getAttribute("d") !== d) { path.setAttribute("d", d); }
-    var stroke = node.edge_color || NEUTRAL_EDGE;
-    if (path.getAttribute("stroke") !== stroke) { path.setAttribute("stroke", stroke); }
+    if (path.getAttribute("stroke") !== childInfo.color) { path.setAttribute("stroke", childInfo.color); }
   }
 
   function updateEdgeForChild(childId) {
@@ -283,7 +390,10 @@
     var childPos = state.positions.get(childId);
     var parentPos = state.positions.get(node.parent_id);
     if (!path || !childPos || !parentPos) { return; }
-    updateEdgeElement(path, node, parentPos, childPos);
+    var childInfo = state.info.get(childId);
+    var parentInfo = state.info.get(node.parent_id);
+    if (!childInfo || !parentInfo) { return; }
+    updateEdgeElement(path, childInfo, parentInfo, parentPos, childPos);
   }
 
   function refreshEdgesFor(id) {
@@ -294,7 +404,13 @@
     childrenOf(id).forEach(function (childId) { updateEdgeForChild(childId); });
   }
 
+  function refreshInfo() {
+    state.info = new Map();
+    state.nodes.forEach(function (node) { state.info.set(node.id, nodeInfo(node)); });
+  }
+
   function syncDom() {
+    refreshInfo();
     state.dom.forEach(function (entry, id) {
       if (!state.positions.has(id)) { entry.g.remove(); state.dom.delete(id); }
     });
@@ -311,7 +427,7 @@
         state.dom.set(id, entry);
         layerNodes.appendChild(entry.g);
       }
-      updateNodeElement(entry, node, pos);
+      updateNodeElement(entry, node, pos, state.info.get(id));
     });
 
     state.nodes.forEach(function (node, id) {
@@ -325,7 +441,7 @@
         state.edges.set(id, path);
         layerEdges.appendChild(path);
       }
-      updateEdgeElement(path, node, parentPos, childPos);
+      updateEdgeElement(path, state.info.get(id), state.info.get(node.parent_id), parentPos, childPos);
     });
 
     applyTransform();
@@ -790,12 +906,7 @@
     pushHistory();
     mutate("PATCH", "/api/nodes/" + id, { text: value }, function () {
       node.text = value;
-      var entry = state.dom.get(id);
-      if (entry) {
-        entry.text.textContent = truncate(value, 22);
-        entry.title.textContent = value;
-        entry.last.label = truncate(value, 22);
-      }
+      syncDom();
     });
   }
 
@@ -931,14 +1042,6 @@
       var live = liveNodes[index];
       var target = cloneNodes[index];
       if (!live || !target) { continue; }
-      var liveRect = live.querySelector("rect");
-      var cloneRect = target.querySelector("rect");
-      if (liveRect && cloneRect) {
-        var rectStyle = window.getComputedStyle(liveRect);
-        cloneRect.setAttribute("fill", rectStyle.fill);
-        cloneRect.setAttribute("stroke", rectStyle.stroke);
-        cloneRect.setAttribute("stroke-width", rectStyle.strokeWidth);
-      }
       var liveText = live.querySelector("text");
       var cloneText = target.querySelector("text");
       if (liveText && cloneText) {
@@ -946,6 +1049,16 @@
         cloneText.setAttribute("fill", textStyle.fill);
         cloneText.setAttribute("font-size", textStyle.fontSize);
         cloneText.setAttribute("font-family", textStyle.fontFamily);
+        cloneText.setAttribute("font-weight", textStyle.fontWeight);
+        cloneText.setAttribute("text-anchor", liveText.getAttribute("text-anchor") || "start");
+      }
+      var liveCircle = live.querySelector("circle");
+      var cloneCircle = target.querySelector("circle");
+      if (liveCircle && cloneCircle) {
+        cloneCircle.setAttribute("fill", window.getComputedStyle(liveCircle).fill);
+        cloneCircle.setAttribute("stroke", window.getComputedStyle(liveCircle).stroke);
+        cloneCircle.setAttribute("stroke-width", liveCircle.getAttribute("stroke-width"));
+        cloneCircle.setAttribute("r", liveCircle.getAttribute("r"));
       }
     }
   }

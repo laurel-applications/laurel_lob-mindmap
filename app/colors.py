@@ -22,6 +22,11 @@ LINE_SATURATION = 68
 LINE_LIGHTNESS = 42
 
 
+def pastel_color(hue: int) -> str:
+    """A very light version of a hue, kept for surfaces and badges."""
+    return hsl_to_hex(hue, PASTEL_SATURATION, PASTEL_LIGHTNESS)
+
+
 def hex_to_rgb(value: str) -> tuple[float, float, float]:
     """``"#0F766E"`` -> ``(0.059, 0.463, 0.431)``."""
     raw = (value or "").strip().lstrip("#")
@@ -55,16 +60,17 @@ def hsl_to_hex(hue: float, saturation: float, lightness: float) -> str:
 
 
 def auto_branch_colors(seed: int) -> tuple[str, str]:
-    """Pick a pastel fill and a matching line colour for a branch.
+    """Pick the colour of a branch.
 
-    The seed is the node id, so colours are scattered across the palette and
-    stay stable once persisted.
+    The editor draws free text with coloured connectors, so the node colour
+    and the connector colour are the same saturated tone. The seed is the node
+    id, so colours are scattered across the palette and stay stable once
+    persisted.
     """
     index = (int(seed) * 7 + 3) % len(PALETTE_HUES)
     hue = PALETTE_HUES[index]
-    fill = hsl_to_hex(hue, PASTEL_SATURATION, PASTEL_LIGHTNESS)
-    line = hsl_to_hex(hue, LINE_SATURATION, LINE_LIGHTNESS)
-    return fill, line
+    color = hsl_to_hex(hue, LINE_SATURATION, LINE_LIGHTNESS)
+    return color, color
 
 
 def derive_edge_color(fill: str) -> str:

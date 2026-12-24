@@ -15,19 +15,22 @@ deploy it.
 
 | Area | What you get |
 | --- | --- |
+| Drawing style | **Free text, no boxes**: labels sit next to a hollow junction circle (radius 4.5, 2.5 px stroke in the branch colour) where a branch splits |
+| Typography | Central topic 19 px bold `#333`, main branches 14 px, deeper levels 13 px `#3A3A3A` |
+| Connectors | Cubic Béziers, 2.5 px, round caps, in the colour of their branch; the line breaks around a branch label and a multiline block is reached with a short straight line |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
 | Balanced layout | The central topic sits in the **middle** and the branches spread to **both sides**, balanced by how heavy each branch is |
 | Two sided branches | Drag a branch across the centre and it moves to the other side; the tree re-balances around it |
 | Free placement | Drag any node and it is **pinned exactly where you drop it** - the whole branch follows it, connectors included, and the position survives a reload |
 | Make centre | Promote the selected branch to be the new central topic |
-| Automatic colours | Every node gets a pastel fill and a **matching coloured connector** - automatically, never by hand. Changing a node fill re-derives its line colour |
+| Automatic colours | Every node gets a colour and the **connector and the junction circle take it automatically** - never by hand |
 | Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
 | Touch | One finger pans, one finger on a node moves it, two fingers pinch to zoom |
 | Inline editing | Double-click a node to rename it without leaving the canvas |
 | Persistence | Every change is written to the database immediately; viewport position is restored on reload |
 | Undo/redo | Snapshot based, restores the whole tree through the API |
-| Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF |
+| Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF, and the radial spec format |
 | Keyboard | `Tab` child · `Enter` sibling · `Del` delete · `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo · `Ctrl+S` save viewport |
 
 ## Quick start (local, SQLite)
@@ -128,6 +131,37 @@ app/
   static/          CSS and the vanilla-JS editor
 tests/             pytest suite (models, layout, services, API, pages)
 odd/tasks/         feature document with the task breakdown
+```
+
+## Importing a radial specification
+
+`POST /api/maps/import-spec` accepts the radial mind map format used by the
+"Mis vida" map shipped in `app/data/mi-vida.json`:
+
+```json
+{
+  "label": "Mi vida",
+  "branches": [
+    {
+      "label": "Inversiones",
+      "side": "left",
+      "yOffset": -350,
+      "color": "#84CC16",
+      "children": [{ "label": "Estudio mercado casas, aptos" }]
+    }
+  ]
+}
+```
+
+`side` decides the half of the canvas, `yOffset` the preferred height of the
+branch (never allowed to overlap the previous one), `color` the colour of the
+branch: every descendant inherits it for its connectors and junction circles.
+Load it with:
+
+```bash
+curl -X POST http://127.0.0.1:5000/api/maps/import-spec \
+     -H 'Content-Type: application/json' \
+     --data @app/data/mi-vida.json
 ```
 
 ## Design notes

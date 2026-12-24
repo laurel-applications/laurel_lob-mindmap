@@ -52,7 +52,8 @@ def test_auto_branch_colors_are_distinct_and_stable():
 
     assert fill.startswith("#") and len(fill) == 7
     assert line.startswith("#") and len(line) == 7
-    assert fill != line
+    # The editor draws free text: the node and its connector share the colour.
+    assert fill == line
     assert auto_branch_colors(3) == (fill, line)
 
 

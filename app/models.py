@@ -78,6 +78,7 @@ class Node(db.Model):
     pos_y: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     side: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    y_offset: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     collapsed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
@@ -108,6 +109,7 @@ class Node(db.Model):
             "pos_y": self.pos_y,
             "pinned": self.pinned,
             "side": self.side,
+            "y_offset": self.y_offset,
             "collapsed": self.collapsed,
             "sort_order": self.sort_order,
         }

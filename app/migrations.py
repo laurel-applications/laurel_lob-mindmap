@@ -15,6 +15,7 @@ from .extensions import db
 NODE_COLUMNS = {
     "pinned": "BOOLEAN",
     "side": "INTEGER",
+    "y_offset": "FLOAT",
 }
 
 

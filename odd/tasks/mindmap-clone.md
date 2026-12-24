@@ -323,6 +323,43 @@ organise the whole tree well".
 | Auto-arrange | keeps the chosen sides, tree tidy on both sides |
 | Central topic position | (0, 0) |
 
+## Iteration 6 - the "Mi vida" radial specification
+
+The user supplied a full visual specification (free text without boxes, hollow
+junction circles, a type scale per level, a colour per branch, 4 branches left
+and 3 right, and the complete data with its original typos).
+
+- [x] **Free text rendering.** The boxes are gone: every node is a `<text>`
+      with one `<tspan>` per line. The central topic is 19 px bold `#333`,
+      main branches 14 px, deeper levels 13 px `#3A3A3A`.
+- [x] **Junction circles.** A hollow circle (r 4.5, fill `#FFFFFF`, stroke
+      2.5 px in the branch colour) marks every point where a branch splits.
+      The central topic has none.
+- [x] **Connectors.** Cubic Béziers, 2.5 px, round caps, in the colour of the
+      branch. The line is **broken around a branch label** (the label sits
+      between the parent and its circle) and a multiline block is reached with
+      a short straight line.
+- [x] **Branch colours.** The node colour and its connector colour are the
+      same tone; a descendant inherits the colour of its main branch.
+- [x] **`nodes.y_offset`** places a branch at a preferred height. The layout
+      honours it but never lets two branches overlap: a branch that does not
+      fit is pushed down until it does.
+- [x] **Spec import.** `POST /api/maps/import-spec` reads the radial format
+      (`label`, `branches[]` with `side`, `yOffset`, `color`, `children[]`).
+      The "Mi vida" map ships in `app/data/mi-vida.json` (44 nodes, typos
+      preserved: `freenlance`, `seincible`, `Pedi`, `conexion`, `Ir el
+      nevado`, `Cambiar de vivienda,`).
+- [x] The multiline block gets its own short horizontal step in the layout.
+
+### Verified in a headless browser
+
+| Check | Result |
+| --- | --- |
+| Nodes drawn | 44 |
+| Junction circles | 11 (every split point, none on the central topic) |
+| Connectors | 43 |
+| Overlapping labels | none |
+
 ## Verification evidence
 
 - T1/T2/T3/T4: `.venv/bin/python -m pytest` -> **101 passed**, coverage

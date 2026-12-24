@@ -1,0 +1,139 @@
+{
+  "id": "root",
+  "label": "Mi vida",
+  "position": "center",
+  "style": { "fontWeight": "bold", "fontSize": 18, "color": "#333333" },
+  "branches": [
+    {
+      "id": "inversiones",
+      "label": "Inversiones",
+      "side": "left",
+      "yOffset": -350,
+      "color": "#84CC16",
+      "junction": true,
+      "children": [
+        { "label": "Estudio mercado casas, aptos", "level": 2 },
+        { "label": "Libros y videos de youtube", "level": 2 }
+      ]
+    },
+    {
+      "id": "profesional",
+      "label": "Profesional",
+      "side": "left",
+      "yOffset": -150,
+      "color": "#F5C400",
+      "junction": true,
+      "children": [
+        { "label": "Oscar Idea, Social publisher", "level": 2, "junction": false },
+        {
+          "label": "Harold idea",
+          "level": 2,
+          "junction": true,
+          "children": [
+            { "label": "Proyecto Pagos" },
+            { "label": "Proyecto enviar sms, email" },
+            { "label": "Proyecto bot whats" }
+          ]
+        },
+        {
+          "label": "Nuevo trabajo",
+          "level": 2,
+          "junction": true,
+          "children": [
+            { "label": "Conseguir 1 cliente freenlance" },
+            { "label": "Aplicar ofertas" }
+          ]
+        },
+        { "label": "Get VISA", "level": 2, "junction": false },
+        { "label": "Crear marca personal", "level": 2, "junction": false }
+      ]
+    },
+    {
+      "id": "educacion",
+      "label": "Educacion",
+      "side": "left",
+      "yOffset": 50,
+      "color": "#F58A27",
+      "junction": true,
+      "children": [
+        { "label": "Frontend, NextJS" },
+        { "label": "Certificacion AWS" },
+        { "label": "Ingles B2" },
+        { "label": "Microservicios, Arquitectura, patrones diseño" }
+      ]
+    },
+    {
+      "id": "habitos",
+      "label": "Habitos",
+      "side": "left",
+      "yOffset": 250,
+      "color": "#E53935",
+      "junction": true,
+      "children": [
+        { "label": "Dormir 8 Horas, desde 9 pm" },
+        { "label": "Gym todos los dias" },
+        { "label": "Ocio 1 hora" },
+        { "label": "Mejorar relacion con Dios" },
+        { "label": "Lectura 15 m, diarios" }
+      ]
+    },
+    {
+      "id": "salud",
+      "label": "Salud",
+      "side": "right",
+      "yOffset": -150,
+      "color": "#2B7DE9",
+      "junction": true,
+      "children": [
+        {
+          "label": "Fisica",
+          "junction": true,
+          "children": [
+            { "label": "Dientes" },
+            { "label": "Columna" },
+            { "label": "GYM" },
+            { "label": "Deportes(Kayak, Bici, Tenis)" },
+            { "label": "Revision de vitaminas" }
+          ]
+        },
+        {
+          "label": "Mental",
+          "junction": true,
+          "children": [
+            {
+              "label": "Terapia, conocerme,\nNo seincible a los demas, pero si\nalo mio\nPedi cierto conexion humana,\nSoy muy desconfiado",
+              "multiline": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disfrute",
+      "label": "Disfrute",
+      "side": "right",
+      "yOffset": 50,
+      "color": "#9B59B6",
+      "junction": true,
+      "children": [
+        { "label": "Ir el nevado" },
+        { "label": "Ir al quindio con el Apa" },
+        { "label": "Ir a santa marca con Ama" }
+      ]
+    },
+    {
+      "id": "personal",
+      "label": "Personal",
+      "side": "right",
+      "yOffset": 250,
+      "color": "#E84C88",
+      "junction": true,
+      "children": [
+        { "label": "Hacer nuevas amigas" },
+        { "label": "Cambiar de vivienda," },
+        { "label": "Hacer curso de carro y/o moto" },
+        { "label": "Aplicar principios estoicos" }
+      ]
+    }
+  ]
+}

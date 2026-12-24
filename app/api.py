@@ -175,6 +175,15 @@ def export_opml(map_id: int):
     return services.export_opml(mind_map), 200, {"Content-Type": "text/xml; charset=utf-8"}
 
 
+@bp.post("/maps/import-spec")
+def import_spec():
+    try:
+        mind_map = services.import_spec(_payload())
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(services.serialize_map(mind_map)), 201
+
+
 @bp.post("/maps/import")
 def import_map():
     payload = _payload()

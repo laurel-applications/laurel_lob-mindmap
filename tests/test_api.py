@@ -95,16 +95,33 @@ def test_create_node(client, sample_map):
 
     assert response.status_code == 201
     payload = response.get_json()
-    assert payload["text"] == "From API"
-    assert payload["edge_color"] == "#FF00FF"
-    assert payload["parent_id"] == root_id
+    assert payload["node"]["text"] == "From API"
+    assert payload["node"]["edge_color"] == "#FF00FF"
+    assert payload["node"]["parent_id"] == root_id
+    # The whole map travels back so the client needs no second round trip.
+    assert len(payload["nodes"]) == 4
+    assert len(payload["positions"]) == 4
+
+
+def test_created_node_gets_an_automatic_line_colour(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+
+    payload = client.post(
+        f"/api/maps/{sample_map.id}/nodes", json={"parent_id": root_id, "text": "Auto"}
+    ).get_json()
+
+    node = payload["node"]
+    assert node["color"] != "#FFFFFF"
+    assert node["edge_color"] != "#FFFFFF"
+    # The line colour is a saturated version of the node fill.
+    assert node["edge_color"] != node["color"]
 
 
 def test_create_node_without_parent_uses_the_root(client, sample_map):
     response = client.post(f"/api/maps/{sample_map.id}/nodes", json={"text": "Auto"})
 
     assert response.status_code == 201
-    assert response.get_json()["parent_id"] == _root_id(client, sample_map.id)
+    assert response.get_json()["node"]["parent_id"] == _root_id(client, sample_map.id)
 
 
 def test_create_node_with_an_unknown_parent_returns_400(client, sample_map):
@@ -129,8 +146,40 @@ def test_update_node(client, sample_map):
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload["text"] == "Renamed"
-    assert payload["color"] == "#00FF00"
+    assert payload["node"]["text"] == "Renamed"
+    assert payload["node"]["color"] == "#00FF00"
+    # Changing the fill keeps the connector colour in sync.
+    assert payload["node"]["edge_color"] != "#00FF00"
+    assert len(payload["nodes"]) == 3
+
+
+def test_update_positions_in_bulk(client, sample_map):
+    nodes = client.get(f"/api/maps/{sample_map.id}").get_json()["nodes"]
+    root = [n for n in nodes if n["parent_id"] is None][0]
+
+    response = client.patch(
+        f"/api/maps/{sample_map.id}/nodes/positions",
+        json={"items": [{"id": root["id"], "pos_x": 40.0, "pos_y": -15.0}]},
+    )
+
+    assert response.status_code == 200
+    updated = [n for n in response.get_json()["nodes"] if n["id"] == root["id"]][0]
+    assert updated["pos_x"] == 40.0
+    assert updated["pos_y"] == -15.0
+
+
+def test_update_positions_ignores_unknown_nodes(client, sample_map):
+    response = client.patch(
+        f"/api/maps/{sample_map.id}/nodes/positions",
+        json={"items": [{"id": 999999, "pos_x": 1, "pos_y": 1}, "junk"]},
+    )
+
+    assert response.status_code == 200
+    assert len(response.get_json()["nodes"]) == 3
+
+
+def test_update_positions_on_an_unknown_map_returns_404(client):
+    assert client.patch("/api/maps/4242/nodes/positions", json={"items": []}).status_code == 404
 
 
 def test_update_node_rejects_an_invalid_payload(client, sample_map):

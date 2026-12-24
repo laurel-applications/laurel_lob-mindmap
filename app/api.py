@@ -67,7 +67,22 @@ def create_node(map_id: int):
         node = services.create_node(mind_map, _payload())
     except ServiceError as exc:
         return jsonify({"error": str(exc)}), 400
-    return jsonify(node.to_dict()), 201
+    # The whole map comes back so the client never needs a second round trip.
+    payload = services.serialize_map(mind_map)
+    payload["node"] = node.to_dict()
+    return jsonify(payload), 201
+
+
+@bp.patch("/maps/<int:map_id>/nodes/positions")
+def update_positions(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    try:
+        services.update_positions(mind_map, _payload().get("items") or [])
+    except (TypeError, ValueError):
+        return jsonify({"error": "invalid payload"}), 400
+    return jsonify(services.serialize_map(mind_map))
 
 
 @bp.patch("/nodes/<int:node_id>")
@@ -81,7 +96,9 @@ def update_node(node_id: int):
         return jsonify({"error": str(exc)}), 400
     except (TypeError, ValueError):
         return jsonify({"error": "invalid payload"}), 400
-    return jsonify(node.to_dict())
+    payload = services.serialize_map(node.map)
+    payload["node"] = node.to_dict()
+    return jsonify(payload)
 
 
 @bp.delete("/nodes/<int:node_id>")
@@ -89,8 +106,11 @@ def delete_node(node_id: int):
     node = services.get_node(node_id)
     if node is None:
         return _not_found("node")
+    mind_map = node.map
     removed = services.delete_node(node)
-    return jsonify({"deleted": True, "removed": removed})
+    payload = services.serialize_map(mind_map)
+    payload["removed"] = removed
+    return jsonify(payload)
 
 
 @bp.post("/maps/<int:map_id>/relayout")

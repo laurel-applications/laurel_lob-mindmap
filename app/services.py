@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from . import layout as layout_mod
+from .colors import auto_branch_colors, derive_edge_color
 from .extensions import db
 from .models import MindMap, Node
 
@@ -109,8 +110,38 @@ def create_node(mind_map: MindMap, payload: dict) -> Node:
     )
     node.parent = parent
     mind_map.nodes.append(node)
+    db.session.flush()
+
+    # Colours are assigned automatically: the user never picks the connector
+    # colour by hand. An explicit colour still wins, and an explicit fill
+    # derives its matching line colour.
+    if not payload.get("color"):
+        auto_fill, auto_line = auto_branch_colors(node.id or 1)
+        node.color = auto_fill
+        node.edge_color = str(payload.get("edge_color") or auto_line)
+    elif not payload.get("edge_color"):
+        node.edge_color = derive_edge_color(node.color)
+
     db.session.commit()
     return node
+
+
+def update_positions(mind_map: MindMap, items) -> list[Node]:
+    """Apply a batch of manual position offsets (used after a drag)."""
+    updated: list[Node] = []
+    for item in items or []:
+        if not isinstance(item, dict) or "id" not in item:
+            continue
+        node = get_node(int(item["id"]))
+        if node is None or node.map_id != mind_map.id:
+            continue
+        if item.get("pos_x") is not None:
+            node.pos_x = float(item["pos_x"])
+        if item.get("pos_y") is not None:
+            node.pos_y = float(item["pos_y"])
+        updated.append(node)
+    db.session.commit()
+    return updated
 
 
 def descendant_ids(node: Node) -> list[int]:
@@ -132,8 +163,13 @@ def update_node(node: Node, payload: dict) -> Node:
     if "text" in payload:
         text = str(payload["text"] or "").strip()
         node.text = text or node.text
+    if "color" in payload and payload["color"]:
+        node.color = str(payload["color"])
+        # Keep the connector in sync with the node unless it was given.
+        if not payload.get("edge_color"):
+            node.edge_color = derive_edge_color(node.color)
     for field in COLOR_FIELDS:
-        if field in payload and payload[field]:
+        if field in payload and payload[field] and field != "color":
             setattr(node, field, str(payload[field]))
     if "collapsed" in payload:
         node.collapsed = bool(payload["collapsed"])
@@ -358,6 +394,13 @@ def _build_node_tree(mind_map: MindMap, data: dict, parent: Node | None) -> Node
     for index, child in enumerate(data.get("children", []) or []):
         child_node = _build_node_tree(mind_map, child, node)
         child_node.sort_order = index
+    db.session.flush()
+    if not data.get("color"):
+        auto_fill, auto_line = auto_branch_colors(node.id or 1)
+        node.color = auto_fill
+        node.edge_color = str(data.get("edge_color") or auto_line)
+    elif not data.get("edge_color"):
+        node.edge_color = derive_edge_color(node.color)
     return node
 
 

@@ -1,8 +1,10 @@
 import pytest
 
 from app import services
+from app.colors import derive_edge_color
 from app.extensions import db
 from app.models import Node
+from app.services import DEFAULT_EDGE_COLOR, DEFAULT_NODE_COLOR
 
 
 def _root(mind_map):
@@ -104,6 +106,61 @@ def test_create_node_uses_the_payload_colors(db_session, sample_map):
 def test_create_node_rejects_an_unknown_parent(db_session, sample_map):
     with pytest.raises(services.ServiceError):
         services.create_node(sample_map, {"parent_id": 999999})
+
+
+def test_create_node_assigns_colours_automatically(db_session, sample_map):
+    node = services.create_node(sample_map, {"text": "Automatic"})
+
+    assert node.color != DEFAULT_NODE_COLOR
+    assert node.edge_color != DEFAULT_EDGE_COLOR
+    assert node.edge_color != node.color
+
+
+def test_create_node_derives_the_line_colour_from_an_explicit_fill(db_session, sample_map):
+    node = services.create_node(sample_map, {"text": "Explicit", "color": "#FFE082"})
+
+    assert node.color == "#FFE082"
+    assert node.edge_color != "#FFE082"
+    assert node.edge_color != DEFAULT_EDGE_COLOR
+
+
+def test_update_node_keeps_the_line_colour_in_sync_with_the_fill(db_session, sample_map):
+    node = _root(sample_map)
+
+    services.update_node(node, {"color": "#FFE082"})
+
+    assert node.edge_color == derive_edge_color("#FFE082")
+
+
+def test_update_node_keeps_an_explicit_line_colour(db_session, sample_map):
+    node = _root(sample_map)
+
+    services.update_node(node, {"color": "#FFE082", "edge_color": "#123456"})
+
+    assert node.edge_color == "#123456"
+
+
+def test_update_positions_applies_a_batch(db_session, sample_map):
+    root = _root(sample_map)
+    child = _children(sample_map, root)[0]
+
+    updated = services.update_positions(
+        sample_map,
+        [{"id": root.id, "pos_x": 12.0, "pos_y": -4.0}, {"id": child.id, "pos_x": 1.0}],
+    )
+
+    assert len(updated) == 2
+    assert root.pos_x == 12.0
+    assert root.pos_y == -4.0
+    assert child.pos_x == 1.0
+
+
+def test_update_positions_skips_unknown_and_malformed_items(db_session, sample_map):
+    updated = services.update_positions(
+        sample_map, [{"id": 999999, "pos_x": 1.0}, "junk", {"no": "id"}]
+    )
+
+    assert updated == []
 
 
 def test_create_node_rejects_a_parent_from_another_map(db_session, sample_map):

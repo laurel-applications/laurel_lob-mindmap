@@ -229,6 +229,43 @@ hand" and "it feels slow", plus running it on a LAN port for tablet testing.
 | Add node perceived latency | 241 ms | **~10 ms** (optimistic) |
 | DOM rebuilt on update | yes | **no** (probe attribute survives) |
 
+## Iteration 3 - dark mode, toolbar on the right, free placement
+
+Requested: "add dark mode", "improve the options on the left and put them on
+the right", "let me move the nodes wherever I want", plus "make sure that at
+every level of the nodes the connection line moves in real time while
+dragging".
+
+- [x] **Dark mode.** Theme variables with a `[data-theme="dark"]` block, a
+      toolbar toggle and `localStorage` persistence. Applied before the first
+      paint (inline script in the base template) so it never flashes. Node
+      colours travel as CSS variables and the dark theme re-mixes them, so a
+      pastel card becomes a deep tinted card.
+- [x] **Toolbar on the right**, regrouped into sections: Add, Colour (a
+      ten-swatch palette plus a custom picker), Layout, View, History,
+      Export. Bigger touch targets.
+- [x] **Free placement.** `nodes.pinned` + absolute coordinates. The tidy
+      tree stays the *relative* layout; a dragged node is pinned at the
+      absolute spot it was dropped on, everything else follows its parent.
+      `Auto-arrange` releases every pin and restores the automatic layout.
+- [x] **Schema migration.** `app/migrations.py` adds the new column to an
+      existing database with `ALTER TABLE` (SQLite and MySQL).
+- [x] **Real-time connectors at every level.** While a branch is dragged, the
+      connector of every node in that branch is recomputed on each frame.
+
+### Verified in a headless browser
+
+| Check | Result |
+| --- | --- |
+| Connectors of a dragged branch that move per frame | **14 of 14** |
+| Dragged node pinned after the drag | yes |
+| Position kept after a reload | yes (89, 55 -> 89, 55) |
+| Theme toggle | attribute, label and `localStorage` all flip |
+| Theme kept after a reload | yes |
+| Node fill resolved in dark mode | dark tinted colour, not white |
+| CPU per drag move (10 nodes) | **3.7 ms** |
+| Add node perceived latency | **5 ms** |
+
 ## Verification evidence
 
 - T1/T2/T3/T4: `.venv/bin/python -m pytest` -> **101 passed**, coverage

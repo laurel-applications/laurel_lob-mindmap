@@ -16,7 +16,9 @@ deploy it.
 | Area | What you get |
 | --- | --- |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
+| Free placement | Drag any node and it is **pinned exactly where you drop it** - the whole branch follows it, connectors included, and the position survives a reload |
 | Automatic colours | Every node gets a pastel fill and a **matching coloured connector** - automatically, never by hand. Changing a node fill re-derives its line colour |
+| Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
 | Touch | One finger pans, one finger on a node moves it, two fingers pinch to zoom |
 | Inline editing | Double-click a node to rename it without leaving the canvas |
@@ -146,6 +148,13 @@ odd/tasks/         feature document with the task breakdown
   immediately; the server confirms afterwards.
 - **SQLite runs in WAL mode.** The default rollback journal fsyncs several
   times per commit (~85 ms on a network disk); WAL brings it to ~0.3 ms.
+- **Free placement with pinned nodes.** The tidy tree is the *relative* layout.
+  A node the user drags becomes **pinned** and keeps the absolute position it
+  was dropped on; every other node follows its parent. `Auto-arrange` releases
+  all pins and hands the map back to the automatic layout.
+- **The theme re-tunes the nodes.** Colours travel as CSS variables
+  (`--node-fill`, `--node-text`) and the dark theme re-mixes them, so a pastel
+  card becomes a deep tinted card instead of a white slab on a dark canvas.
 
 ## Debugging
 

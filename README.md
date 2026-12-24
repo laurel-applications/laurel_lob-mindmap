@@ -85,10 +85,28 @@ Copy `.env.example` to `.env` to keep the configuration in a file.
 ```bash
 .venv/bin/python -m pytest                 # full suite + 90% coverage gate
 .venv/bin/python -m pytest --no-cov        # fast inner loop
+.venv/bin/python -m pytest tests/ui        # only the browser tests
 ```
 
 The coverage gate is configured in `pyproject.toml`
 (`--cov=app --cov-fail-under=90`); the suite fails if it drops below 90%.
+
+### UI tests
+
+`tests/ui/` drives the editor in a real Chromium against a real server
+(werkzeug in a thread), so the gestures and the drawing are checked the way a
+user sees them, not through the JSON API:
+
+```bash
+.venv/bin/python -m pip install playwright
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m pytest tests/ui
+```
+
+They cover the drawing (junction circles, type scale, colours, no overlapping
+labels), the gestures (drag, double click to rename, side switch, delete),
+the chrome (dark mode, toolbar side, auto arrange) and the exports. The
+tests skip themselves when Playwright is not installed.
 
 ## API
 

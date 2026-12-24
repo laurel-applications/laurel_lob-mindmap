@@ -189,6 +189,11 @@ button.primary:hover { filter: brightness(1.07); }
   pointer-events: none;
 }
 
+.node .hit {
+  fill: transparent;
+  pointer-events: all;
+}
+
 .node.selected text {
   font-weight: 600;
 }
@@ -237,7 +242,7 @@ button.primary:hover { filter: brightness(1.07); }
 
 .edge {
   fill: none;
-  stroke-width: 2.5;
+  stroke-width: 3.2;
   stroke-linecap: round;
 }
 

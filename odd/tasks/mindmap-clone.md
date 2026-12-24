@@ -360,6 +360,43 @@ and 3 right, and the complete data with its original typos).
 | Connectors | 43 |
 | Overlapping labels | none |
 
+## Iteration 7 - UI tests and a heavier stroke
+
+Requested: "do UI tests" and "I do not really like it, it is very thin".
+
+- [x] **18 UI tests** in `tests/ui/` driving a real Chromium (Playwright)
+      against a real server: drawing, gestures, chrome and exports. They skip
+      themselves when Playwright is not installed.
+- [x] **More body**: connectors 2.5 -> 3.2 px, junction circles r 4.5 -> 5.5
+      with a 3 px stroke, central topic 20 px, main branches 15 px and weight
+      600, deeper levels 13.5 px.
+- [x] **Grab area**: an invisible rectangle covers the label, so a node can be
+      grabbed anywhere on its text and not only on the glyphs.
+
+### Bugs the UI tests found (all invisible to the unit tests)
+
+1. **The double click never renamed a node.** Inside an SVG the mouse down and
+   the mouse up land on different elements, so the browser never synthesises
+   the click. The double click is now detected on the pointer down.
+2. **The pointer capture broke the click.** Capturing the pointer on pointer
+   down retargeted the mouse up to the canvas. The capture is now taken only
+   once the node really moves, and released before the mouse up.
+3. **The editor closed itself.** The mouse down stole the focus from the input
+   and the blur closed it. The focus is now taken a tick later and the first
+   blur is ignored.
+4. **A branch that already sat on the left switched sides by itself.** The
+   side change is now detected as a crossing of the centre, not as an absolute
+   position.
+5. **SQLite segfaulted** with an in-memory database: the server threads shared
+   one connection. The UI tests use a file database and `busy_timeout` is set.
+
+### Verified
+
+| Check | Result |
+| --- | --- |
+| UI tests | 18 passed |
+| Full suite | 176 passed, coverage 97.41% |
+
 ## Verification evidence
 
 - T1/T2/T3/T4: `.venv/bin/python -m pytest` -> **101 passed**, coverage

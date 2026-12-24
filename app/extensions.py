@@ -35,6 +35,9 @@ def _tune_sqlite(dbapi_connection, connection_record) -> None:
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA synchronous=NORMAL")
+            # Several threads may write at the same time; wait instead of
+            # failing with "database is locked".
+            cursor.execute("PRAGMA busy_timeout=5000")
         except Exception:  # pragma: no cover - unsupported filesystem
             pass
         finally:

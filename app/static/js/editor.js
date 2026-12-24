@@ -9,12 +9,12 @@
   var NEUTRAL_EDGE = "#94a3b8";
 
   /* Mind map drawing rules */
-  var CIRCLE_R = 4.5;          // junction circle radius
-  var CIRCLE_GAP = 7;          // space between the circle and the label
-  var JUNCTION_WIDTH = 2.5;
-  var ROOT_FONT = 19;
-  var BRANCH_FONT = 14;
-  var LEAF_FONT = 13;
+  var CIRCLE_R = 5.5;          // junction circle radius
+  var CIRCLE_GAP = 8;          // space between the circle and the label
+  var JUNCTION_WIDTH = 3;
+  var ROOT_FONT = 20;
+  var BRANCH_FONT = 15;
+  var LEAF_FONT = 13.5;
   var ROOT_TEXT_COLOR = "#333333";
   var BRANCH_TEXT_COLOR = "#333333";
   var LEAF_TEXT_COLOR = "#3A3A3A";
@@ -41,6 +41,8 @@
     edges: new Map(),      // childId -> path element
     selected: new Set(),
     draggingId: null,
+    pointerNodeId: null,
+    lastPointerDownAt: 0,
     hint: "",
     viewport: { x: 0, y: 0, z: 1 },
     viewportLoaded: false,
@@ -280,10 +282,14 @@
       "dominant-baseline": "middle",
       "font-family": "Helvetica Neue, Helvetica, Arial, sans-serif"
     });
+    // An invisible area makes the whole label easy to grab, not only the
+    // glyphs the pointer happens to land on.
+    var hit = svgEl("rect", { "class": "hit", "fill": "transparent", "pointer-events": "all" });
     group.appendChild(title);
+    group.appendChild(hit);
     group.appendChild(circle);
     group.appendChild(text);
-    return { g: group, title: title, circle: circle, text: text, last: {} };
+    return { g: group, title: title, hit: hit, circle: circle, text: text, last: {} };
   }
 
   function updateNodeElement(entry, node, pos, info) {
@@ -319,11 +325,19 @@
     }
     var y = -(lines.length - 1) * info.size * 1.35 / 2;
 
+    // The grab area follows the label.
+    var left = anchor === "middle" ? x - info.width / 2 : (anchor === "end" ? x - info.width : x);
+    var height = lines.length * info.size * 1.35;
+    entry.hit.setAttribute("x", left - 4);
+    entry.hit.setAttribute("y", y - height / 2 - 3);
+    entry.hit.setAttribute("width", info.width + 8);
+    entry.hit.setAttribute("height", height + 6);
+
     if (last.x !== x) { entry.text.setAttribute("x", x); last.x = x; }
     if (last.y !== y) { entry.text.setAttribute("y", y); last.y = y; }
     if (last.anchor !== anchor) { entry.text.setAttribute("text-anchor", anchor); last.anchor = anchor; }
     if (last.size !== info.size) { entry.text.setAttribute("font-size", info.size); last.size = info.size; }
-    var weight = info.level === 0 ? "700" : "400";
+    var weight = info.level === 0 ? "700" : (info.level === 1 ? "600" : "400");
     if (last.weight !== weight) { entry.text.setAttribute("font-weight", weight); last.weight = weight; }
     var fill = textColorFor(info.level);
     if (last.fill !== fill) { entry.text.setAttribute("fill", fill); last.fill = fill; }
@@ -627,7 +641,6 @@
 
   svg.addEventListener("pointerdown", function (event) {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    try { svg.setPointerCapture(event.pointerId); } catch (e) { /* not fatal */ }
 
     if (pointers.size === 2) {
       startPinch();
@@ -636,6 +649,19 @@
     var group = event.target.closest ? event.target.closest("g.node") : null;
     if (group) {
       var id = parseInt(group.getAttribute("data-id"), 10);
+      // The double click is detected here and not through the dblclick
+      // event: inside an SVG the mouse down and the mouse up land on
+      // different elements, so the browser never synthesises the click.
+      var now = Date.now();
+      if (state.pointerNodeId === id && now - (state.lastPointerDownAt || 0) < 450) {
+        state.lastPointerDownAt = 0;
+        state.pointerNodeId = null;
+        selectNode(id, false);
+        beginEdit(id);
+        return;
+      }
+      state.lastPointerDownAt = now;
+      state.pointerNodeId = id;
       selectNode(id, event.shiftKey);
       beginDrag(event, id);
       return;
@@ -649,7 +675,18 @@
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     }
     if (pinch) { updatePinch(); return; }
-    if (drag) { scheduleDrag(event); return; }
+    if (drag) {
+      // The pointer is only captured once the node really moves. Capturing it
+      // on pointer down would retarget the mouse up to the canvas and break
+      // the click and double click.
+      if (!drag.captured &&
+          (Math.abs(event.clientX - drag.startX) > 3 || Math.abs(event.clientY - drag.startY) > 3)) {
+        drag.captured = true;
+        try { svg.setPointerCapture(event.pointerId); } catch (e) { /* not fatal */ }
+      }
+      scheduleDrag(event);
+      return;
+    }
     if (pan) {
       state.viewport.x = pan.vx + (event.clientX - pan.x);
       state.viewport.y = pan.vy + (event.clientY - pan.y);
@@ -661,7 +698,15 @@
   function endPointer(event) {
     pointers.delete(event.pointerId);
     if (pointers.size < 2) { pinch = null; }
-    if (drag) { finishDrag(event); }
+    if (drag) {
+      // Release the capture before the mouse up is dispatched, otherwise the
+      // browser sees a down on the node and an up on the canvas and never
+      // fires a click.
+      if (drag.captured) {
+        try { svg.releasePointerCapture(event.pointerId); } catch (e) { /* not fatal */ }
+      }
+      finishDrag(event);
+    }
     if (pan) { pan = null; svg.classList.remove("panning"); }
   }
 
@@ -723,6 +768,14 @@
     var node = state.nodes.get(id);
     var parentId = node ? node.parent_id : null;
     var parent = parentId === null || parentId === undefined ? null : state.nodes.get(parentId);
+    // The side the branch starts on: the switch only happens when the drag
+    // crosses the centre, not when it already sits on that side.
+    var startSide = 0;
+    var startPos = state.positions.get(id);
+    var startParentPos = parent ? state.positions.get(parent.id) : null;
+    if (startPos && startParentPos) {
+      startSide = startPos.x < startParentPos.x ? -1 : 1;
+    }
     drag = {
       id: id,
       pointerId: event.pointerId,
@@ -736,7 +789,9 @@
       parentId: parentId,
       // Only direct children of the centre may change sides.
       isRootChild: !!(parent && parent.parent_id === null),
+      startSide: startSide,
       side: 0,
+      captured: false,
       raf: null
     };
     state.draggingId = id;
@@ -788,7 +843,9 @@
     var pos = state.positions.get(drag.id);
     var side = 0;
     if (parentPos && pos && Math.abs(pos.x - parentPos.x) > SIDE_THRESHOLD) {
-      side = pos.x < parentPos.x ? -1 : 1;
+      var currentSide = pos.x < parentPos.x ? -1 : 1;
+      // Only a branch that crossed the centre changes sides.
+      if (currentSide !== drag.startSide) { side = currentSide; }
     }
     if (side === drag.side) { return; }
     drag.side = side;
@@ -875,6 +932,7 @@
   /* ------------------------------------------------------------------ */
 
   var editingId = null;
+  var editingOpenedAt = 0;
 
   function beginEdit(id) {
     var node = state.nodes.get(id);
@@ -891,8 +949,14 @@
     editorInput.style.height = Math.round(NODE_H * state.viewport.z) + "px";
     editorInput.value = node.text;
     editorInput.hidden = false;
-    editorInput.focus();
-    editorInput.select();
+    editingOpenedAt = Date.now();
+    // The browser moves the focus to the pressed element after the pointer
+    // down, so the editor is focused a tick later.
+    window.setTimeout(function () {
+      if (editingId === null) { return; }
+      editorInput.focus();
+      editorInput.select();
+    }, 0);
   }
 
   function commitEdit() {
@@ -914,13 +978,11 @@
     if (event.key === "Enter") { event.preventDefault(); commitEdit(); }
     if (event.key === "Escape") { editingId = null; editorInput.hidden = true; }
   });
-  editorInput.addEventListener("blur", commitEdit);
-
-  layerNodes.addEventListener("dblclick", function (event) {
-    var group = event.target.closest ? event.target.closest("g.node") : null;
-    if (!group) { return; }
-    event.preventDefault();
-    beginEdit(parseInt(group.getAttribute("data-id"), 10));
+  editorInput.addEventListener("blur", function () {
+    // The blur that comes right after opening is the browser moving the
+    // focus to the pressed node, not the user leaving the field.
+    if (Date.now() - editingOpenedAt < 400) { return; }
+    commitEdit();
   });
 
   /* ------------------------------------------------------------------ */

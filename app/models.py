@@ -81,6 +81,24 @@ class Node(db.Model):
     y_offset: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     collapsed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # --- task and note metadata ------------------------------------------- #
+    type: Mapped[str] = mapped_column(String(16), nullable=False, default="node")
+    checked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    due_date: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    metric: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    frequency: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    selected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    note: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    attachment: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    image: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    # 0 means "use the size of the level".
+    font_size: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    # 0 means "use the weight of the level".
+    font_weight: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # A plain id (no foreign key): the node this one is related to.
+    relation_to: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    relation_label: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -112,6 +130,20 @@ class Node(db.Model):
             "y_offset": self.y_offset,
             "collapsed": self.collapsed,
             "sort_order": self.sort_order,
+            "type": self.type,
+            "checked": self.checked,
+            "due_date": self.due_date,
+            "metric": self.metric,
+            "frequency": self.frequency,
+            "selected": self.selected,
+            "note": self.note,
+            "url": self.url,
+            "attachment": self.attachment,
+            "image": self.image,
+            "font_size": self.font_size,
+            "font_weight": self.font_weight,
+            "relation_to": self.relation_to,
+            "relation_label": self.relation_label,
         }
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper

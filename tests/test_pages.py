@@ -1,3 +1,120 @@
+import base64
+
+import pytest
+
+
+def _basic_auth(username="user", password="s3cret"):
+    """The header of a basic authentication."""
+    token = base64.b64encode(f"{username}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def _app_with(monkeypatch, password):
+    """An application with its own database and the given app password."""
+    from app import create_app, services
+    from app.extensions import db as _db
+
+    if password is None:
+        monkeypatch.delenv("APP_PASSWORD", raising=False)
+    else:
+        monkeypatch.setenv("APP_PASSWORD", password)
+    application = create_app(
+        {
+            "TESTING": True,
+            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+            "SECRET_KEY": "test-secret",
+        }
+    )
+    with application.app_context():
+        _db.create_all()
+        mind_map = services.create_map("Protected map")
+        yield application, mind_map.id
+        _db.session.remove()
+        _db.drop_all()
+        _db.engine.dispose()
+
+
+@pytest.fixture()
+def protected_app(monkeypatch):
+    """An application whose routes are behind the app password."""
+    yield from _app_with(monkeypatch, "s3cret")
+
+
+@pytest.fixture()
+def open_app(monkeypatch):
+    """An application without an app password."""
+    yield from _app_with(monkeypatch, None)
+
+
+def test_the_editor_page_asks_for_the_password(protected_app):
+    application, map_id = protected_app
+    client = application.test_client()
+
+    response = client.get(f"/maps/{map_id}")
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == 'Basic realm="lob-mindmap"'
+
+
+def test_the_editor_page_opens_with_the_password(protected_app):
+    application, map_id = protected_app
+    client = application.test_client()
+
+    response = client.get(f"/maps/{map_id}", headers=_basic_auth())
+
+    assert response.status_code == 200
+    assert b'id="canvas"' in response.data
+
+
+def test_the_editor_page_rejects_a_wrong_password(protected_app):
+    application, map_id = protected_app
+    client = application.test_client()
+
+    response = client.get(f"/maps/{map_id}", headers=_basic_auth(password="wrong"))
+
+    assert response.status_code == 401
+
+
+def test_the_editor_page_rejects_a_wrong_user(protected_app):
+    application, map_id = protected_app
+    client = application.test_client()
+
+    response = client.get(f"/maps/{map_id}", headers=_basic_auth(username="root"))
+
+    assert response.status_code == 401
+
+
+def test_the_api_asks_for_the_password(protected_app):
+    application, _ = protected_app
+    client = application.test_client()
+
+    response = client.get("/api/maps")
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == 'Basic realm="lob-mindmap"'
+
+    response = client.get("/api/maps", headers=_basic_auth())
+
+    assert response.status_code == 200
+
+
+def test_the_static_files_stay_public(protected_app):
+    application, _ = protected_app
+    client = application.test_client()
+
+    assert client.get("/static/css/app.css").status_code == 200
+
+
+def test_without_a_password_the_editor_page_is_open(open_app):
+    application, map_id = open_app
+    client = application.test_client()
+
+    response = client.get(f"/maps/{map_id}")
+
+    assert response.status_code == 200
+    assert "WWW-Authenticate" not in response.headers
+
+
 def test_index_lists_existing_maps(client, sample_map):
     response = client.get("/")
 

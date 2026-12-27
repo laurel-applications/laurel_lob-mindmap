@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -17,6 +19,61 @@ DEFAULT_NODE_COLOR = "#FFFFFF"
 DEFAULT_TEXT_COLOR = "#1F2933"
 DEFAULT_EDGE_COLOR = "#9AA5B1"
 COLOR_FIELDS = ("color", "text_color", "edge_color")
+
+# The map that ships with the application.
+MI_VIDA_FILE = Path(__file__).resolve().parent / "data" / "mi-vida.json"
+
+# The metadata a node carries: the fields that turn a leaf into a task.
+METADATA_FIELDS = (
+    "type",
+    "checked",
+    "due_date",
+    "metric",
+    "frequency",
+    "selected",
+    "note",
+    "url",
+    "attachment",
+    "image",
+    "font_size",
+    "font_weight",
+    "relation_to",
+    "relation_label",
+)
+METADATA_STRING_FIELDS = (
+    "type",
+    "due_date",
+    "metric",
+    "frequency",
+    "note",
+    "url",
+    "attachment",
+    "image",
+    "relation_label",
+)
+METADATA_BOOL_FIELDS = ("checked", "selected")
+METADATA_FLOAT_FIELDS = ("font_size",)
+METADATA_INT_FIELDS = ("font_weight",)
+
+# The keys of the specification format that carry the task metadata. Every
+# field accepts a camelCase alias (the format of the design tool) and a
+# snake_case one (the format of the API).
+METADATA_ALIASES: dict[str, tuple[str, ...]] = {
+    "type": ("type",),
+    "checked": ("checked",),
+    "due_date": ("dueDate", "due_date"),
+    "metric": ("metric",),
+    "frequency": ("frequency",),
+    "selected": ("selected",),
+    "note": ("note",),
+    "url": ("url",),
+    "image": ("image",),
+    "attachment": ("attachment",),
+    "font_size": ("fontSize", "font_size"),
+    "font_weight": ("fontWeight", "font_weight"),
+    "relation_to": ("relationTo", "relation_to"),
+    "relation_label": ("relationLabel", "relation_label"),
+}
 
 
 class ServiceError(Exception):
@@ -107,23 +164,94 @@ def create_node(mind_map: MindMap, payload: dict) -> Node:
         pos_y=float(payload.get("pos_y") or 0.0),
         collapsed=bool(payload.get("collapsed")),
         sort_order=int(sort_order),
+        **_metadata_kwargs(payload),
     )
     node.parent = parent
     mind_map.nodes.append(node)
     db.session.flush()
 
     # Colours are assigned automatically: the user never picks the connector
-    # colour by hand. An explicit colour still wins, and an explicit fill
-    # derives its matching line colour.
+    # colour by hand. A new node inherits the colour of its branch, and only a
+    # node without a branch colour of its own (a plain map whose root still
+    # carries the default white) gets an automatic hue.
     if not payload.get("color"):
-        auto_fill, auto_line = auto_branch_colors(node.id or 1)
-        node.color = auto_fill
-        node.edge_color = str(payload.get("edge_color") or auto_line)
+        if parent is not None and _has_branch_colour(parent):
+            node.color = parent.color
+            node.edge_color = str(payload.get("edge_color") or parent.edge_color)
+        else:
+            auto_fill, auto_line = auto_branch_colors(node.id or 1)
+            node.color = auto_fill
+            node.edge_color = str(payload.get("edge_color") or auto_line)
     elif not payload.get("edge_color"):
         node.edge_color = derive_edge_color(node.color)
 
     db.session.commit()
     return node
+
+
+def _has_branch_colour(node: Node | None) -> bool:
+    """Tell whether a node carries a branch colour of its own.
+
+    The default white is not a branch colour: it is what a plain map uses for
+    its central topic, and a child of a plain central topic must get an
+    automatic hue instead of inheriting white.
+    """
+    if node is None:
+        return False
+    return str(node.color or "").strip().upper() != DEFAULT_NODE_COLOR.upper()
+
+
+def _metadata_kwargs(payload: dict) -> dict:
+    """Read the task metadata of a payload into model keyword arguments.
+
+    Only the fields that the payload carries are returned, so the model keeps
+    its own default for the rest.
+    """
+    values: dict = {}
+    for field in METADATA_FIELDS:
+        if field not in payload:
+            continue
+        values[field] = _metadata_value(field, payload[field])
+    return values
+
+
+def _metadata_value(field: str, value):
+    """Convert one metadata value to the type of its column."""
+    if field in METADATA_STRING_FIELDS:
+        return str(value or "")
+    if field in METADATA_BOOL_FIELDS:
+        return bool(value)
+    if field in METADATA_FLOAT_FIELDS:
+        return float(value or 0.0)
+    if field in METADATA_INT_FIELDS:
+        return int(value or 0)
+    if field == "relation_to":
+        return int(value) if value is not None else None
+    return value
+
+
+def _spec_metadata_kwargs(data: dict) -> dict:
+    """Read the metadata of a node of the specification format.
+
+    The keys of the specification are camelCase (``dueDate``, ``fontSize``);
+    the snake_case spelling of the API is accepted as well. Unknown keys are
+    ignored.
+    """
+    values: dict = {}
+    for field, aliases in METADATA_ALIASES.items():
+        value = _first_alias(data, aliases)
+        if value is None:
+            continue
+        values[field] = _metadata_value(field, value)
+    return values
+
+
+def _first_alias(data: dict, aliases: tuple[str, ...]):
+    """The first alias that the data carries with a value."""
+    for alias in aliases:
+        if alias in data and data[alias] is not None:
+            return data[alias]
+    return None
 
 
 def update_positions(mind_map: MindMap, items) -> list[Node]:
@@ -225,8 +353,19 @@ def update_node(node: Node, payload: dict) -> Node:
         node.sort_order = int(payload["sort_order"])
     if "parent_id" in payload:
         _apply_reparent(node, payload["parent_id"])
+    _apply_metadata(node, payload)
     db.session.commit()
     return node
+
+
+def _apply_metadata(node: Node, payload: dict) -> None:
+    """Apply the task metadata of a payload to a node.
+
+    An empty value is a meaningful update: it clears the field instead of
+    being ignored.
+    """
+    for field, value in _metadata_kwargs(payload).items():
+        setattr(node, field, value)
 
 
 def _apply_reparent(node: Node, parent_id) -> None:
@@ -433,6 +572,12 @@ def import_spec(payload: dict) -> MindMap:
 
     Every node inherits the colour of its main branch, which is what the
     connectors and the junction circles are painted with.
+
+    A node may also carry its task metadata: ``type``, ``checked``,
+    ``frequency``, ``metric``, ``selected``, ``note``, ``url``, ``image``,
+    ``attachment``, ``dueDate``, ``fontSize``, ``fontWeight``, ``relationTo``
+    and ``relationLabel`` (the snake_case spelling is accepted as well).
+    Unknown keys are ignored.
     """
     label = str(payload.get("label") or "Untitled map")
     branches = payload.get("branches") or []
@@ -462,8 +607,23 @@ def import_spec(payload: dict) -> MindMap:
     return mind_map
 
 
+def seed_mi_vida_if_empty() -> int | None:
+    """Import the bundled ``Mi vida`` map when the database has no maps.
+
+    Returns the id of the new map, or ``None`` when nothing was seeded: a
+    database that already holds a map is left untouched.
+    """
+    if db.session.scalars(select(MindMap).limit(1)).first() is not None:
+        return None
+    if not MI_VIDA_FILE.exists():
+        return None
+    payload = json.loads(MI_VIDA_FILE.read_text(encoding="utf-8"))
+    mind_map = import_spec(payload)
+    return mind_map.id
+
+
 def _import_branch(mind_map: MindMap, parent: Node, data: dict, index: int) -> Node:
-    side = -1 if str(data.get("side", "")).strip().lower() == "left" else 1
+    side = _side_of(data, 1)
     color = str(data.get("color") or DEFAULT_EDGE_COLOR)
     node = Node(
         map_id=mind_map.id,
@@ -472,8 +632,9 @@ def _import_branch(mind_map: MindMap, parent: Node, data: dict, index: int) -> N
         text_color=DEFAULT_TEXT_COLOR,
         edge_color=color,
         side=side,
-        y_offset=float(data.get("yOffset") or 0.0),
+        y_offset=_offset_of(data),
         sort_order=index,
+        **_spec_metadata_kwargs(data),
     )
     node.parent = parent
     mind_map.nodes.append(node)
@@ -486,13 +647,17 @@ def _import_branch(mind_map: MindMap, parent: Node, data: dict, index: int) -> N
 
 
 def _import_child(mind_map: MindMap, parent: Node, data: dict, color: str, index: int) -> Node:
+    own_color = str(data.get("color") or color)
     node = Node(
         map_id=mind_map.id,
         text=str(data.get("label") or ""),
-        color=color,
+        color=own_color,
         text_color=DEFAULT_TEXT_COLOR,
-        edge_color=color,
+        edge_color=own_color,
+        side=_side_of(data, 0),
+        y_offset=_offset_of(data),
         sort_order=index,
+        **_spec_metadata_kwargs(data),
     )
     node.parent = parent
     mind_map.nodes.append(node)
@@ -502,6 +667,24 @@ def _import_child(mind_map: MindMap, parent: Node, data: dict, color: str, index
             raise ServiceError("every child must be an object")
         _import_child(mind_map, node, child, color, child_index)
     return node
+
+
+def _side_of(data: dict, default: int) -> int:
+    """The side of a node: ``-1`` on the left, ``1`` on the right."""
+    side = str(data.get("side", "")).strip().lower()
+    if side == "left":
+        return -1
+    if side == "right":
+        return 1
+    return default
+
+
+def _offset_of(data: dict) -> float:
+    """The vertical offset of a node (``yOffset`` or ``y_offset``)."""
+    for name in ("yOffset", "y_offset"):
+        if name in data and data[name] is not None:
+            return float(data[name] or 0.0)
+    return 0.0
 
 
 def _build_node_tree(mind_map: MindMap, data: dict, parent: Node | None) -> Node:

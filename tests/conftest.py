@@ -5,8 +5,10 @@ from app.extensions import db as _db
 
 
 @pytest.fixture()
-def app():
+def app(monkeypatch):
     """Application bound to an isolated in-memory SQLite database."""
+    # The optional app password stays off for the tests that do not ask for it.
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
     application = create_app(
         {
             "TESTING": True,

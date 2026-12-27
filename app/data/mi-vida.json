@@ -12,8 +12,8 @@
       "color": "#84CC16",
       "junction": true,
       "children": [
-        { "label": "Estudio mercado casas, aptos", "level": 2 },
-        { "label": "Libros y videos de youtube", "level": 2 }
+        { "label": "Estudio mercado casas, aptos", "level": 2, "type": "task" },
+        { "label": "Libros y videos de youtube", "level": 2, "type": "task" }
       ]
     },
     {
@@ -24,7 +24,7 @@
       "color": "#F5C400",
       "junction": true,
       "children": [
-        { "label": "Oscar Idea, Social publisher", "level": 2, "junction": false },
+        { "label": "Oscar Idea, Social publisher", "level": 2, "junction": false, "type": "note" },
         {
           "label": "Harold idea",
           "level": 2,
@@ -70,11 +70,11 @@
       "color": "#E53935",
       "junction": true,
       "children": [
-        { "label": "Dormir 8 Horas, desde 9 pm" },
-        { "label": "Gym todos los dias" },
-        { "label": "Ocio 1 hora" },
-        { "label": "Mejorar relacion con Dios" },
-        { "label": "Lectura 15 m, diarios" }
+        { "label": "Dormir 8 Horas, desde 9 pm", "frequency": "daily" },
+        { "label": "Gym todos los dias", "frequency": "daily" },
+        { "label": "Ocio 1 hora", "frequency": "daily" },
+        { "label": "Mejorar relacion con Dios", "frequency": "daily" },
+        { "label": "Lectura 15 m, diarios", "frequency": "daily" }
       ]
     },
     {
@@ -88,6 +88,7 @@
         {
           "label": "Fisica",
           "junction": true,
+          "selected": true,
           "children": [
             { "label": "Dientes" },
             { "label": "Columna" },

@@ -3,7 +3,7 @@ import pytest
 from app import services
 from app.colors import derive_edge_color
 from app.extensions import db
-from app.models import Node
+from app.models import MindMap, Node
 from app.services import DEFAULT_EDGE_COLOR, DEFAULT_NODE_COLOR
 
 
@@ -111,9 +111,89 @@ def test_create_node_rejects_an_unknown_parent(db_session, sample_map):
 def test_create_node_assigns_colours_automatically(db_session, sample_map):
     node = services.create_node(sample_map, {"text": "Automatic"})
 
+    # The colour is never picked by hand. The central topic of a plain map
+    # still carries the default white, which is not a branch colour, so the
+    # child gets an automatic hue of its own instead of inheriting white.
+    assert node.color != DEFAULT_NODE_COLOR
+    assert node.edge_color == node.color
+
+
+def test_create_node_without_a_parent_gets_an_automatic_colour(db_session, sample_map):
+    services.delete_node(_root(sample_map))
+
+    node = services.create_node(sample_map, {"text": "New root"})
+
     assert node.color != DEFAULT_NODE_COLOR
     assert node.edge_color != DEFAULT_EDGE_COLOR
     assert node.edge_color == node.color
+
+
+def test_create_node_inherits_the_colour_of_its_branch(db_session, sample_map):
+    root = _root(sample_map)
+    services.update_node(root, {"color": "#E53935", "edge_color": "#E53935"})
+
+    node = services.create_node(sample_map, {"parent_id": root.id, "text": "Dormir 8 horas"})
+
+    assert node.color == "#E53935"
+    assert node.edge_color == "#E53935"
+
+
+def test_create_node_keeps_an_explicit_colour(db_session, sample_map):
+    root = _root(sample_map)
+    services.update_node(root, {"color": "#E53935", "edge_color": "#E53935"})
+
+    node = services.create_node(
+        sample_map, {"parent_id": root.id, "text": "Explicit", "color": "#84CC16"}
+    )
+
+    assert node.color == "#84CC16"
+    assert node.edge_color != "#84CC16"
+
+
+def test_create_node_stores_the_metadata(db_session, sample_map):
+    node = services.create_node(
+        sample_map,
+        {
+            "text": "Correr",
+            "type": "task",
+            "checked": True,
+            "due_date": "2026-12-31",
+            "metric": "5 km",
+            "frequency": "daily",
+            "note": "Cada mañana",
+            "url": "https://example.test/run",
+            "attachment": "plan.pdf",
+            "image": "runner.png",
+            "font_size": 18.0,
+            "font_weight": 700,
+            "relation_to": 7,
+            "relation_label": "depends on",
+        },
+    )
+
+    assert node.type == "task"
+    assert node.checked is True
+    assert node.due_date == "2026-12-31"
+    assert node.metric == "5 km"
+    assert node.frequency == "daily"
+    assert node.note == "Cada mañana"
+    assert node.url == "https://example.test/run"
+    assert node.attachment == "plan.pdf"
+    assert node.image == "runner.png"
+    assert node.font_size == 18.0
+    assert node.font_weight == 700
+    assert node.relation_to == 7
+    assert node.relation_label == "depends on"
+
+
+def test_create_node_defaults_the_metadata(db_session, sample_map):
+    node = services.create_node(sample_map, {"text": "Plain"})
+
+    assert node.type == "node"
+    assert node.checked is False
+    assert node.due_date == ""
+    assert node.frequency == ""
+    assert node.relation_to is None
 
 
 def test_create_node_derives_the_line_colour_from_an_explicit_fill(db_session, sample_map):
@@ -296,6 +376,77 @@ def test_update_node_keeps_the_text_when_blank(db_session, sample_map):
     assert node.text == "Central idea"
 
 
+def test_update_node_stores_and_clears_the_metadata(db_session, sample_map):
+    node = _root(sample_map)
+
+    services.update_node(
+        node,
+        {
+            "type": "task",
+            "checked": True,
+            "due_date": "2026-12-31",
+            "metric": "5 km",
+            "frequency": "weekly",
+            "note": "A note",
+            "url": "https://example.test",
+            "attachment": "plan.pdf",
+            "image": "photo.png",
+            "font_size": 20.0,
+            "font_weight": 700,
+            "relation_to": 9,
+            "relation_label": "blocks",
+        },
+    )
+
+    assert node.type == "task"
+    assert node.checked is True
+    assert node.due_date == "2026-12-31"
+    assert node.metric == "5 km"
+    assert node.frequency == "weekly"
+    assert node.note == "A note"
+    assert node.url == "https://example.test"
+    assert node.attachment == "plan.pdf"
+    assert node.image == "photo.png"
+    assert node.font_size == 20.0
+    assert node.font_weight == 700
+    assert node.relation_to == 9
+    assert node.relation_label == "blocks"
+
+    # An empty value clears the field instead of being ignored.
+    services.update_node(
+        node,
+        {
+            "type": "",
+            "checked": False,
+            "due_date": "",
+            "metric": "",
+            "frequency": "",
+            "note": "",
+            "url": "",
+            "attachment": "",
+            "image": "",
+            "font_size": 0.0,
+            "font_weight": 0,
+            "relation_to": None,
+            "relation_label": "",
+        },
+    )
+
+    assert node.type == ""
+    assert node.checked is False
+    assert node.due_date == ""
+    assert node.metric == ""
+    assert node.frequency == ""
+    assert node.note == ""
+    assert node.url == ""
+    assert node.attachment == ""
+    assert node.image == ""
+    assert node.font_size == 0.0
+    assert node.font_weight == 0
+    assert node.relation_to is None
+    assert node.relation_label == ""
+
+
 def test_reparent_moves_a_node(db_session, sample_map):
     root = _root(sample_map)
     grandchild = _children(sample_map, _children(sample_map, root)[0])[0]
@@ -472,3 +623,189 @@ def test_replace_map_tree_rejects_invalid_children(db_session, sample_map):
 def test_import_map_rejects_a_non_object_root(db_session):
     with pytest.raises(services.ServiceError):
         services.import_map({"title": "bad", "root": ["not", "an", "object"]})
+
+
+# --------------------------------------------------------------------------- #
+# The specification importer and its metadata
+# --------------------------------------------------------------------------- #
+def _node(mind_map, text):
+    return [node for node in mind_map.nodes if node.text == text][0]
+
+
+def test_import_spec_persists_the_metadata(db_session):
+    spec = {
+        "label": "Mi vida",
+        "branches": [
+            {
+                "label": "Habitos",
+                "side": "left",
+                "color": "#E53935",
+                "children": [
+                    {
+                        "label": "Dormir 8 Horas, desde 9 pm",
+                        "type": "task",
+                        "checked": True,
+                        "frequency": "daily",
+                        "metric": "8 horas",
+                        "dueDate": "2026-12-31",
+                        "note": "Cada noche",
+                        "url": "https://example.test",
+                        "image": "photo.png",
+                        "attachment": "plan.pdf",
+                        "fontSize": 18,
+                        "fontWeight": 700,
+                        "relationTo": 3,
+                        "relationLabel": "depends on",
+                    }
+                ],
+            }
+        ],
+    }
+
+    mind_map = services.import_spec(spec)
+
+    node = _node(mind_map, "Dormir 8 Horas, desde 9 pm")
+    assert node.type == "task"
+    assert node.checked is True
+    assert node.frequency == "daily"
+    assert node.metric == "8 horas"
+    assert node.due_date == "2026-12-31"
+    assert node.note == "Cada noche"
+    assert node.url == "https://example.test"
+    assert node.image == "photo.png"
+    assert node.attachment == "plan.pdf"
+    assert node.font_size == 18.0
+    assert node.font_weight == 700
+    assert node.relation_to == 3
+    assert node.relation_label == "depends on"
+
+
+def test_import_spec_accepts_the_snake_case_aliases(db_session):
+    spec = {
+        "label": "Mi vida",
+        "branches": [
+            {
+                "label": "Habitos",
+                "children": [
+                    {
+                        "label": "Gym todos los dias",
+                        "due_date": "2026-01-01",
+                        "font_size": 12,
+                        "font_weight": 400,
+                        "relation_to": 2,
+                        "relation_label": "blocks",
+                    }
+                ],
+            }
+        ],
+    }
+
+    mind_map = services.import_spec(spec)
+
+    node = _node(mind_map, "Gym todos los dias")
+    assert node.due_date == "2026-01-01"
+    assert node.font_size == 12.0
+    assert node.font_weight == 400
+    assert node.relation_to == 2
+    assert node.relation_label == "blocks"
+
+
+def test_import_spec_persists_the_selected_flag(db_session):
+    spec = {
+        "label": "Mi vida",
+        "branches": [
+            {
+                "label": "Salud",
+                "children": [
+                    {
+                        "label": "Fisica",
+                        "selected": True,
+                        "children": [{"label": "Dientes"}],
+                    }
+                ],
+            }
+        ],
+    }
+
+    mind_map = services.import_spec(spec)
+
+    assert _node(mind_map, "Fisica").selected is True
+    assert _node(mind_map, "Dientes").selected is False
+
+
+def test_import_spec_persists_the_metadata_of_a_branch(db_session):
+    spec = {
+        "label": "Mi vida",
+        "branches": [
+            {"label": "Profesional", "type": "note", "frequency": "weekly", "note": "A branch"}
+        ],
+    }
+
+    mind_map = services.import_spec(spec)
+
+    branch = _node(mind_map, "Profesional")
+    assert branch.type == "note"
+    assert branch.frequency == "weekly"
+    assert branch.note == "A branch"
+
+
+def test_import_spec_ignores_the_unknown_keys(db_session):
+    spec = {
+        "label": "Mi vida",
+        "branches": [
+            {"label": "Salud", "children": [{"label": "Fisica", "multiline": False, "level": 2}]}
+        ],
+    }
+
+    mind_map = services.import_spec(spec)
+
+    assert _node(mind_map, "Fisica").text == "Fisica"
+
+
+# --------------------------------------------------------------------------- #
+# Seeding the bundled Mi vida map
+# --------------------------------------------------------------------------- #
+def test_seed_mi_vida_if_empty_creates_the_map(db_session):
+    map_id = services.seed_mi_vida_if_empty()
+
+    assert map_id is not None
+    mind_map = services.get_map(map_id)
+    assert mind_map.title == "Mi vida"
+    assert len(mind_map.nodes) > 1
+    # The seeded map carries the metadata of the specification.
+    fisica = _node(mind_map, "Fisica")
+    assert fisica.selected is True
+    assert _node(mind_map, "Estudio mercado casas, aptos").type == "task"
+    assert _node(mind_map, "Gym todos los dias").frequency == "daily"
+
+
+def test_seed_mi_vida_if_empty_does_nothing_when_a_map_exists(db_session, sample_map):
+    assert services.seed_mi_vida_if_empty() is None
+
+    assert db.session.query(MindMap).count() == 1
+
+
+def test_seed_mi_vida_if_empty_without_the_data_file(db_session, monkeypatch, tmp_path):
+    monkeypatch.setattr(services, "MI_VIDA_FILE", tmp_path / "missing.json")
+
+    assert services.seed_mi_vida_if_empty() is None
+    assert db.session.query(MindMap).count() == 0
+
+
+def test_the_seed_cli_command_imports_the_map(app):
+    runner = app.test_cli_runner()
+
+    result = runner.invoke(args=["seed-mi-vida"])
+
+    assert result.exit_code == 0
+    assert "Seeded" in result.output
+    assert services.list_maps()[0].title == "Mi vida"
+
+
+def test_the_seed_cli_command_is_a_no_op_with_a_map(app, sample_map):
+    runner = app.test_cli_runner()
+
+    result = runner.invoke(args=["seed-mi-vida"])
+
+    assert result.exit_code == 0
+    assert len(services.list_maps()) == 1

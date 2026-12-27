@@ -29,6 +29,78 @@ def test_defaults_are_applied(db_session):
     assert node.parent_id is None
 
 
+def test_the_metadata_columns_have_their_defaults(db_session):
+    mind_map = MindMap()
+    db_session.add(mind_map)
+    db_session.flush()
+
+    node = Node(map_id=mind_map.id)
+    mind_map.nodes.append(node)
+    db_session.commit()
+
+    assert node.type == "node"
+    assert node.checked is False
+    assert node.due_date == ""
+    assert node.metric == ""
+    assert node.frequency == ""
+    assert node.selected is False
+    assert node.note == ""
+    assert node.url == ""
+    assert node.attachment == ""
+    assert node.image == ""
+    assert node.font_size == 0.0
+    assert node.font_weight == 0
+    assert node.relation_to is None
+    assert node.relation_label == ""
+
+
+def test_to_dict_exposes_the_metadata(db_session):
+    mind_map = MindMap(title="With metadata")
+    db_session.add(mind_map)
+    db_session.flush()
+    node = Node(
+        map_id=mind_map.id,
+        text="Task",
+        type="task",
+        checked=True,
+        due_date="2026-12-31",
+        metric="5 km",
+        frequency="daily",
+        selected=True,
+        note="A note",
+        url="https://example.test",
+        attachment="plan.pdf",
+        image="photo.png",
+        font_size=18.0,
+        font_weight=700,
+        relation_to=42,
+        relation_label="depends on",
+    )
+    mind_map.nodes.append(node)
+    db_session.commit()
+
+    data = node.to_dict()
+
+    assert data["type"] == "task"
+    assert data["checked"] is True
+    assert data["due_date"] == "2026-12-31"
+    assert data["metric"] == "5 km"
+    assert data["frequency"] == "daily"
+    assert data["selected"] is True
+    assert data["note"] == "A note"
+    assert data["url"] == "https://example.test"
+    assert data["attachment"] == "plan.pdf"
+    assert data["image"] == "photo.png"
+    assert data["font_size"] == 18.0
+    assert data["font_weight"] == 700
+    assert data["relation_to"] == 42
+    assert data["relation_label"] == "depends on"
+    # The keys that were already there keep working.
+    assert data["text"] == "Task"
+    assert data["id"] == node.id
+    assert data["map_id"] == mind_map.id
+
+
 def test_to_dict_serialises_map_and_node(db_session):
     mind_map = MindMap(title="Serialised")
     db_session.add(mind_map)

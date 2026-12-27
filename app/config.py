@@ -2,6 +2,9 @@
 
 The database engine is selected by the ``DATABASE_URL`` environment variable so
 the exact same code path runs against SQLite locally and MySQL remotely.
+
+``APP_PASSWORD`` locks the instance behind a basic authentication. It is
+optional: an empty value (the default) leaves the application open.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ def default_config() -> dict:
         "SQLALCHEMY_DATABASE_URI": os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL),
         "SQLALCHEMY_TRACK_MODIFICATIONS": False,
         "JSON_SORT_KEYS": False,
+        # Empty means "no password": the instance is open.
+        "APP_PASSWORD": os.environ.get("APP_PASSWORD", ""),
     }
 
 

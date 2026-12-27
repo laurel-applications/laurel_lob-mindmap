@@ -18,6 +18,16 @@ def _not_found(what: str):
     return jsonify({"error": f"{what} not found"}), 404
 
 
+def ai_provider():
+    """The AI provider of this instance.
+
+    No provider ships with the application, so the ``IA / Magia`` action of
+    the editor has nothing to call. The seam is here: a provider only has to
+    offer ``suggest(map_id, payload)`` to be plugged in.
+    """
+    return None
+
+
 @bp.get("/maps")
 def list_maps():
     return jsonify({"maps": [m.to_dict() for m in services.list_maps()]})
@@ -182,6 +192,27 @@ def import_spec():
     except ServiceError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(services.serialize_map(mind_map)), 201
+
+
+@bp.post("/maps/<int:map_id>/ai/suggest")
+def ai_suggest(map_id: int):
+    """Ask the AI provider for a suggestion.
+
+    There is no provider in this project: the answer is an honest "not
+    configured" instead of an invented suggestion.
+    """
+    provider = ai_provider()
+    if provider is None:
+        return (
+            jsonify(
+                {
+                    "error": "ai_not_configured",
+                    "message": "No AI provider is configured for this instance.",
+                }
+            ),
+            501,
+        )
+    return jsonify(provider.suggest(map_id, _payload()))
 
 
 @bp.post("/maps/import")

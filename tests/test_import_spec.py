@@ -157,3 +157,52 @@ def test_the_shipped_mi_vida_spec_is_valid():
     right = [b for b in spec["branches"] if b["side"] == "right"]
     assert len(left) == 4
     assert len(right) == 3
+
+
+def _shipped_spec():
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "app" / "data" / "mi-vida.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _shipped_nodes(spec):
+    """Every node of the shipped specification, by label."""
+    nodes = {}
+
+    def walk(branches):
+        for branch in branches:
+            nodes[branch["label"]] = branch
+            walk(branch.get("children") or [])
+
+    walk(spec["branches"])
+    return nodes
+
+
+def test_the_shipped_mi_vida_spec_carries_the_task_metadata():
+    nodes = _shipped_nodes(_shipped_spec())
+
+    assert nodes["Estudio mercado casas, aptos"]["type"] == "task"
+    assert nodes["Libros y videos de youtube"]["type"] == "task"
+    assert nodes["Oscar Idea, Social publisher"]["type"] == "note"
+    assert nodes["Fisica"]["selected"] is True
+
+
+def test_the_shipped_mi_vida_spec_marks_the_habits_as_daily():
+    nodes = _shipped_nodes(_shipped_spec())
+
+    habits = nodes["Habitos"]["children"]
+    assert len(habits) == 5
+    assert all(child["frequency"] == "daily" for child in habits)
+
+
+def test_the_shipped_mi_vida_spec_keeps_the_original_labels():
+    nodes = _shipped_nodes(_shipped_spec())
+
+    # The typos of the original map are part of the data: they stay.
+    assert "Conseguir 1 cliente freenlance" in nodes
+    assert "Terapia, conocerme,\nNo seincible a los demas, pero si\nalo mio\nPedi cierto conexion humana,\nSoy muy desconfiado" in nodes
+    assert "Cambiar de vivienda," in nodes
+    assert "Ir el nevado" in nodes
+    assert "Ir a santa marca con Ama" in nodes

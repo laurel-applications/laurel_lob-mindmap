@@ -161,10 +161,22 @@ def test_created_node_gets_an_automatic_line_colour(client, sample_map):
     ).get_json()
 
     node = payload["node"]
+    # The colour is never picked by hand: the central topic of a plain map
+    # still carries the default white, so the child gets an automatic hue.
     assert node["color"] != "#FFFFFF"
-    assert node["edge_color"] != "#FFFFFF"
-    # The connector takes the colour of its node.
     assert node["edge_color"] == node["color"]
+
+
+def test_created_node_inherits_the_colour_of_its_branch(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+    client.patch(f"/api/nodes/{root_id}", json={"color": "#E53935", "edge_color": "#E53935"})
+
+    payload = client.post(
+        f"/api/maps/{sample_map.id}/nodes", json={"parent_id": root_id, "text": "Dormir"}
+    ).get_json()
+
+    assert payload["node"]["color"] == "#E53935"
+    assert payload["node"]["edge_color"] == "#E53935"
 
 
 def test_create_node_without_parent_uses_the_root(client, sample_map):
@@ -201,6 +213,77 @@ def test_update_node(client, sample_map):
     # Changing the fill keeps the connector colour in sync.
     assert payload["node"]["edge_color"] != "#00FF00"
     assert len(payload["nodes"]) == 3
+
+
+def test_create_node_accepts_a_type(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+
+    response = client.post(
+        f"/api/maps/{sample_map.id}/nodes",
+        json={"parent_id": root_id, "text": "Task node", "type": "task"},
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["node"]["type"] == "task"
+
+
+def test_update_node_round_trips_the_metadata(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+
+    response = client.patch(
+        f"/api/nodes/{root_id}",
+        json={
+            "type": "task",
+            "checked": True,
+            "due_date": "2026-12-31",
+            "metric": "5 km",
+            "frequency": "daily",
+            "note": "Every morning",
+            "url": "https://example.test/run",
+            "attachment": "plan.pdf",
+            "image": "runner.png",
+            "font_size": 18.0,
+            "font_weight": 700,
+            "relation_to": 7,
+            "relation_label": "depends on",
+        },
+    )
+
+    assert response.status_code == 200
+    node = response.get_json()["node"]
+    assert node["type"] == "task"
+    assert node["checked"] is True
+    assert node["due_date"] == "2026-12-31"
+    assert node["metric"] == "5 km"
+    assert node["frequency"] == "daily"
+    assert node["note"] == "Every morning"
+    assert node["url"] == "https://example.test/run"
+    assert node["attachment"] == "plan.pdf"
+    assert node["image"] == "runner.png"
+    assert node["font_size"] == 18.0
+    assert node["font_weight"] == 700
+    assert node["relation_to"] == 7
+    assert node["relation_label"] == "depends on"
+
+
+def test_update_node_clears_the_metadata(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+
+    response = client.patch(
+        f"/api/nodes/{root_id}",
+        json={"note": "temporary", "url": "https://example.test", "relation_to": 3},
+    )
+    assert response.status_code == 200
+
+    response = client.patch(
+        f"/api/nodes/{root_id}", json={"note": "", "url": "", "relation_to": None}
+    )
+
+    assert response.status_code == 200
+    node = response.get_json()["node"]
+    assert node["note"] == ""
+    assert node["url"] == ""
+    assert node["relation_to"] is None
 
 
 def test_update_positions_in_bulk(client, sample_map):
@@ -267,6 +350,38 @@ def test_delete_node_removes_the_subtree(client, sample_map):
 
 def test_delete_unknown_node_returns_404(client):
     assert client.delete("/api/nodes/4242").status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# The AI seam
+# --------------------------------------------------------------------------- #
+def test_ai_suggest_reports_that_no_provider_is_configured(client, sample_map):
+    response = client.post(f"/api/maps/{sample_map.id}/ai/suggest", json={})
+
+    assert response.status_code == 501
+    payload = response.get_json()
+    assert payload["error"] == "ai_not_configured"
+    assert payload["message"] == "No AI provider is configured for this instance."
+
+
+def test_ai_suggest_calls_the_provider_when_there_is_one(client, sample_map, monkeypatch):
+    from app import api
+
+    class FakeProvider:
+        def suggest(self, map_id, payload):
+            return {"suggestion": "Take a walk", "map_id": map_id, "prompt": payload}
+
+    monkeypatch.setattr(api, "ai_provider", lambda: FakeProvider())
+
+    response = client.post(
+        f"/api/maps/{sample_map.id}/ai/suggest", json={"prompt": "ideas"}
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["suggestion"] == "Take a walk"
+    assert payload["map_id"] == sample_map.id
+    assert payload["prompt"] == {"prompt": "ideas"}
 
 
 # --------------------------------------------------------------------------- #

@@ -56,9 +56,14 @@ HOST=0.0.0.0 PORT=5000 .venv/bin/python wsgi.py
 Then open `http://<your-lan-ip>:5000` on the other device. Check the address
 with `hostname -I` or `ip route get 1.1.1.1`.
 
-> The app has **no authentication**: anyone on the same network can read and
-> delete your maps. Keep it on a trusted WiFi, or put it behind a reverse proxy
-> with basic auth.
+> The app has **no authentication by default**: anyone on the same network can
+> read and delete your maps. Set `APP_PASSWORD` to lock the instance behind a
+> basic authentication (the user is `user`, the password is yours), keep it on
+> a trusted WiFi, or put it behind a reverse proxy with basic auth.
+
+```bash
+APP_PASSWORD="a strong password" HOST=0.0.0.0 PORT=5000 .venv/bin/python wsgi.py
+```
 
 ## MySQL (remote deployment)
 
@@ -79,6 +84,15 @@ CREATE DATABASE mindmap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 `PyMySQL` is a pure-Python driver, so no native build is needed on the host.
 
 Copy `.env.example` to `.env` to keep the configuration in a file.
+
+## The bundled map
+
+`app/data/mi-vida.json` holds the `Mi vida` map. It is imported automatically
+when the database has no maps yet, and on demand:
+
+```bash
+.venv/bin/flask --app wsgi seed-mi-vida
+```
 
 ## Running the tests
 
@@ -124,6 +138,7 @@ tests skip themselves when Playwright is not installed.
 | `PUT` | `/api/maps/<id>/tree` | Replace the whole tree (used by undo/redo) |
 | `GET` | `/api/maps/<id>/export.json` | Native JSON export |
 | `GET` | `/api/maps/<id>/export.opml` | OPML export |
+| `POST` | `/api/maps/<id>/ai/suggest` | Ask the AI provider (none configured: `501`) |
 | `POST` | `/api/maps/import` | Import JSON or OPML |
 
 Example:

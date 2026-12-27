@@ -120,4 +120,4 @@ node --check app/static/js/editor.js
   9 selected nodes with blue outlines, toolbar hidden and status
   `box select`.
 - 2026-12-26: T5 docs updated (`README.md`, this document), FS mirror updated;
-  local work-unit commit pending.
+  local work-unit commit `5dc4822` on `main`.

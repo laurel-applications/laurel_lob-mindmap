@@ -15,21 +15,26 @@ deploy it.
 
 | Area | What you get |
 | --- | --- |
-| Drawing style | **Free text, no boxes**: labels sit next to a hollow junction circle (radius 4.5, 2.5 px stroke in the branch colour) where a branch splits |
-| Typography | Central topic 19 px bold `#333`, main branches 14 px, deeper levels 13 px `#3A3A3A` |
-| Connectors | Cubic Béziers, 2.5 px, round caps, in the colour of their branch; the line breaks around a branch label and a multiline block is reached with a short straight line |
+| Drawing style | **Free text, no boxes**: labels sit next to a hollow junction circle (radius 5.5, 3 px stroke in the branch colour) where a branch splits |
+| Typography | Central topic 24 px bold `#333`, main branches 16 px, deeper levels 13 px `#4A4A4A` |
+| Connectors | Cubic Béziers, 3.2 px, round caps, in the colour of their branch; every line leaves the junction circle at its own height, so the branches fan out instead of piling up on one point |
+| No crossed out words | Every label sits on an **opaque pill** the colour of the canvas: the connectors pass under the text, never through it. The label box is measured with the real glyphs (`getBBox`), not with an estimate |
+| Node toolbar | A **floating toolbar over the selected node** with the nine actions: IA/Magia, Formato/Estilo, Texto/Tipografía, Imagen, Adjunto, Enlace, Conector/Relación, Comentario/Nota and Más opciones |
+| Selection | The selected node gets a **blue rounded outline** and a **round blue `+` button** under it that adds a child |
+| Tasks | Any leaf can become a task with a **due date, a metric and a frequency** (daily, weekly, monthly, once), and it can be ticked off |
+| Per node extras | A note, a link, an image, an attachment and a cross relation to another node |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
 | Balanced layout | The central topic sits in the **middle** and the branches spread to **both sides**, balanced by how heavy each branch is |
 | Two sided branches | Drag a branch across the centre and it moves to the other side; the tree re-balances around it |
 | Free placement | Drag any node and it is **pinned exactly where you drop it** - the whole branch follows it, connectors included, and the position survives a reload |
 | Make centre | Promote the selected branch to be the new central topic |
-| Automatic colours | Every node gets a colour and the **connector and the junction circle take it automatically** - never by hand |
+| Automatic colours | Every node gets a colour and the **connector and the junction circle take it automatically** - never by hand. A new node inherits the colour of its branch |
 | Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
 | Touch | One finger pans, one finger on a node moves it, two fingers pinch to zoom |
 | Inline editing | Double-click a node to rename it without leaving the canvas |
 | Persistence | Every change is written to the database immediately; viewport position is restored on reload |
-| Undo/redo | Snapshot based, restores the whole tree through the API |
+| Undo/redo | Snapshot based, restores the whole tree through the API, task metadata included |
 | Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF, and the radial spec format |
 | Keyboard | `Tab` child · `Enter` sibling · `Del` delete · `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo · `Ctrl+S` save viewport |
 

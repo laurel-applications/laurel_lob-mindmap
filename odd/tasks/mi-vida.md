@@ -107,3 +107,61 @@ node --check app/static/js/editor.js
   balanced two-sided layout, the junction circles, the type scale. Missing:
   the floating toolbar, the selection outline, the `+` button, all the task
   metadata, the importer metadata and the pre-selection.
+
+## Iteration 8 - the bug report of the live map
+
+The user sent a report of the map as it was drawn: the connectors crossed the
+words (a strikethrough effect everywhere), the branches piled up on one point,
+the junk of the manual tests was still in the map and the typography had no
+contrast.
+
+### The bugs behind the report
+
+1. **The label offset was thrown away.** Every `tspan` of a label carried
+   `x="0"`, and a tspan with its own `x` starts a new text chunk: the label
+   was drawn at the origin of the node, ON its junction circle. The circle
+   looked like it was eating the first letter.
+2. **The box of a label was an estimate.** `estimateWidth` guessed the width
+   from the number of characters, so a connector aimed at that guess ended in
+   the middle of a word. The label is now measured with `getBBox()`.
+3. **The direction of a label was undefined.** The nodes of a map imported
+   before the branches could be moved have no `side`, so the client could not
+   tell which way the label had to grow: the leaves were drawn on the wrong
+   side of their circle. The direction now falls back to the position of the
+   node against the centre.
+4. **The lines left the circle on the same point.** All the children of a
+   branch left the junction circle at the same height and looked like a knot.
+   Every line leaves at its own height now, so they fan out.
+5. **The dark mode drew a frame around every label.** The rule
+   `[data-theme="dark"] .node rect` gave a fill and a stroke to every rect of
+   a node, including the invisible grab area and the new pill.
+6. **An undo wiped the task metadata.** The tree that the client sends back
+   did not carry the due date, the metric, the note or the frequency of a
+   node, so an undo of anything else erased them all.
+
+### The fixes
+
+- [x] The `tspan`s of a label start at the anchor of the label.
+- [x] The label is measured with `getBBox()`; the grab area, the pill, the
+      outline and the connectors all use the real box.
+- [x] An opaque pill behind every label, in the colour of the canvas: the
+      lines pass under the text, never through it.
+- [x] The direction of a label falls back to the position of the node.
+- [x] Every connector leaves the junction circle at its own height.
+- [x] The grab area and the pill stay invisible in the dark mode.
+- [x] The tree that travels to the server carries the task metadata.
+- [x] More air between the nodes (`V_GAP` 20 -> 30) and a type scale with
+      real contrast (24 / 16 / 13 px).
+- [x] The four notes of `Mental` are four leaves of their own, as in the
+      specification, instead of one block of text.
+- [x] The junk of the manual tests is out of the live map (`New idea`,
+      `sdffsd`) and `Harold idea` carries its name again.
+
+### Verified
+
+| Check | Result |
+| --- | --- |
+| Connectors crossing a label | **0** (sampled along every path) |
+| Labels overlapping their junction circle | **0** |
+| UI tests | 32 passed |
+| Full suite | 229 passed, coverage 97.48% |

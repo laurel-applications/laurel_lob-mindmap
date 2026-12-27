@@ -114,6 +114,176 @@ def test_dragging_a_node_moves_it_and_its_connectors(editor):
     assert during["d"] != before["d"]
 
 
+def _screen_boxes(editor, labels):
+    return editor.evaluate(
+        """(wanted) => {
+             const out = {};
+             window.mindmap.state.nodes.forEach((node, id) => {
+               if (wanted.indexOf(node.text) === -1) { return; }
+               const g = document.querySelector('#layer-nodes > g.node[data-id="' + id + '"]');
+               const r = g.getBoundingClientRect();
+               out[node.text] = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+             });
+             return out;
+           }""",
+        labels,
+    )
+
+
+def _box_covering(boxes, labels, padding=14):
+    picked = [boxes[label] for label in labels]
+    return {
+        "left": min(box["left"] for box in picked) - padding,
+        "top": min(box["top"] for box in picked) - padding,
+        "right": max(box["right"] for box in picked) + padding,
+        "bottom": max(box["bottom"] for box in picked) + padding,
+    }
+
+
+def test_a_box_selection_moves_every_selected_node_together(editor, live_server, simple_map):
+    # Two nodes of the same branch on one side of the map: Branch A and Leaf.
+    boxes = _screen_boxes(editor, ["Branch A", "Leaf", "Branch B"])
+    box = _box_covering(boxes, ["Branch A", "Leaf"])
+
+    editor.click("#btn-box-select")
+    assert editor.locator("#btn-box-select").get_attribute("aria-pressed") == "true"
+
+    editor.mouse.move(box["left"], box["top"])
+    editor.mouse.down()
+    editor.mouse.move(box["right"], box["bottom"], steps=8)
+    assert editor.locator("#selection-box").is_visible()
+    editor.mouse.up()
+    editor.wait_for_timeout(300)
+
+    selected = editor.evaluate(
+        """() => Array.from(window.mindmap.state.selected)
+             .map((id) => window.mindmap.state.nodes.get(id).text).sort()"""
+    )
+    assert selected == ["Branch A", "Leaf"]
+    assert editor.locator("#selection-box").is_hidden()
+    assert editor.locator("#layer-nodes > g.node > rect.selection:not([display])").count() == 2
+    assert editor.locator("#node-toolbar").is_hidden()
+
+    def positions():
+        status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+        return {
+            node["text"]: (node["pos_x"], node["pos_y"], node["pinned"])
+            for node in payload["nodes"]
+        }
+
+    before = positions()
+    branch = editor.locator("#layer-nodes > g.node", has_text="Branch A").first
+    branch_box = branch.bounding_box()
+    start_x = branch_box["x"] + branch_box["width"] / 2
+    start_y = branch_box["y"] + branch_box["height"] / 2
+    editor.mouse.move(start_x, start_y)
+    editor.mouse.down()
+    editor.mouse.move(start_x + 80, start_y + 40, steps=8)
+    editor.mouse.up()
+    editor.wait_for_timeout(800)
+
+    after = positions()
+    delta_a = (after["Branch A"][0] - before["Branch A"][0], after["Branch A"][1] - before["Branch A"][1])
+    delta_leaf = (after["Leaf"][0] - before["Leaf"][0], after["Leaf"][1] - before["Leaf"][1])
+    assert abs(delta_a[0]) > 1
+    assert abs(delta_a[1]) > 1
+    assert abs(delta_a[0] - delta_leaf[0]) < 0.01
+    assert abs(delta_a[1] - delta_leaf[1]) < 0.01
+    assert after["Branch A"][2] is True
+    assert after["Leaf"][2] is True
+    assert after["Branch B"] == before["Branch B"]
+    assert after["Central idea"] == before["Central idea"]
+    assert editor.locator("#layer-nodes > g.node > rect.selection:not([display])").count() == 2
+    assert editor.locator("#node-toolbar").is_hidden()
+
+
+def test_shift_dragging_on_the_empty_canvas_also_selects_with_a_box(editor):
+    boxes = _screen_boxes(editor, ["Branch A", "Leaf"])
+    box = _box_covering(boxes, ["Branch A", "Leaf"])
+
+    editor.keyboard.down("Shift")
+    editor.mouse.move(box["left"], box["top"])
+    editor.mouse.down()
+    editor.mouse.move(box["right"], box["bottom"], steps=8)
+    editor.mouse.up()
+    editor.keyboard.up("Shift")
+    editor.wait_for_timeout(300)
+
+    selected = editor.evaluate(
+        """() => Array.from(window.mindmap.state.selected)
+             .map((id) => window.mindmap.state.nodes.get(id).text).sort()"""
+    )
+    assert selected == ["Branch A", "Leaf"]
+
+
+def test_the_connectors_follow_a_node_in_real_time(editor):
+    def edges():
+        return editor.evaluate(
+            """() => {
+                 const st = window.mindmap.state;
+                 let branch = null;
+                 let leaf = null;
+                 st.nodes.forEach((node) => {
+                   if (node.text === 'Branch A') { branch = node; }
+                   if (node.text === 'Leaf') { leaf = node; }
+                 });
+                 return {
+                   incoming: st.edges.get(branch.id).getAttribute('d'),
+                   outgoing: st.edges.get(leaf.id).getAttribute('d'),
+                 };
+               }"""
+        )
+
+    before = edges()
+    branch = editor.locator("#layer-nodes > g.node", has_text="Branch A").first
+    box = branch.bounding_box()
+    editor.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    editor.mouse.down()
+    editor.mouse.move(box["x"] + box["width"] / 2 + 80, box["y"] + box["height"] / 2 + 35, steps=8)
+    during = edges()
+    editor.mouse.up()
+
+    assert during["incoming"] != before["incoming"]
+    assert during["outgoing"] != before["outgoing"]
+
+
+def test_a_relation_line_follows_a_moved_target_in_real_time(editor, live_server, simple_map):
+    ids = editor.evaluate(
+        """() => {
+             const out = {};
+             window.mindmap.state.nodes.forEach((node) => {
+               if (node.text === 'Branch A') { out.a = node.id; }
+               if (node.text === 'Branch B') { out.b = node.id; }
+             });
+             return out;
+           }"""
+    )
+    status, _ = api(
+        live_server,
+        "PATCH",
+        "/api/nodes/%d" % ids["a"],
+        {"relation_to": ids["b"]},
+    )
+    assert status == 200
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    before = editor.evaluate(
+        "(id) => window.mindmap.state.relations.get(id).getAttribute('d')", ids["a"]
+    )
+    target = editor.locator("#layer-nodes > g.node", has_text="Branch B").first
+    box = target.bounding_box()
+    editor.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    editor.mouse.down()
+    editor.mouse.move(box["x"] + box["width"] / 2 + 70, box["y"] + box["height"] / 2 + 30, steps=8)
+    during = editor.evaluate(
+        "(id) => window.mindmap.state.relations.get(id).getAttribute('d')", ids["a"]
+    )
+    editor.mouse.up()
+
+    assert during != before
+
+
 def test_a_dragged_node_is_pinned_and_survives_a_reload(editor, live_server, simple_map):
     # A leaf is a deeper node: dragging it pins it in place.
     node = editor.locator("#layer-nodes > g.node", has_text="Leaf").first

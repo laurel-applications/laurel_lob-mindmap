@@ -13,6 +13,7 @@
         <g id="layer-nodes"></g>
       </g>
     </svg>
+    <div class="selection-box" id="selection-box" hidden></div>
     <div class="node-toolbar" id="node-toolbar" role="toolbar" aria-label="Acciones del nodo" hidden>
       <button type="button" class="tool" data-action="ai" title="IA / Magia" aria-label="IA / Magia">✨</button>
       <button type="button" class="tool" data-action="style" title="Formato / Estilo" aria-label="Formato / Estilo">🖌️</button>
@@ -55,8 +56,9 @@
       <h3>Layout</h3>
       <div class="tool-group">
         <button class="tool wide" id="btn-make-root" title="Make the selected branch the new centre">Make centre</button>
+        <button class="tool wide" id="btn-box-select" title="Draw a box to select several nodes (Shift + drag)" aria-pressed="false">Select box</button>
       </div>
-      <p class="tool-hint">Every node stays exactly where you drop it. Drag a branch across the centre to move it to the other side.</p>
+      <p class="tool-hint">Every node stays exactly where you drop it. Use Select box (or Shift + drag) on empty canvas, then drag any selected node to move them all together.</p>
     </section>
 
     <section class="tool-section">

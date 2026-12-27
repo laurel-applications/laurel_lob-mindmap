@@ -165,6 +165,21 @@ button.primary:hover { filter: brightness(1.07); }
 }
 #canvas.panning { cursor: grabbing; }
 #canvas.dragging { cursor: grabbing; }
+#canvas.box-select { cursor: crosshair; }
+
+.selection-box {
+  position: absolute;
+  z-index: 4;
+  border: 1px solid #2563eb;
+  background: rgba(37, 99, 235, 0.10);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.selection-box[hidden] { display: none; }
+[data-theme="dark"] .selection-box {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 
 #viewport {
   will-change: transform;

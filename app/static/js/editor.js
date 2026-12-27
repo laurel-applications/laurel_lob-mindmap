@@ -33,6 +33,7 @@
   var nodeToolbar = document.getElementById("node-toolbar");
   var nodePanel = document.getElementById("node-panel");
   var layerRelations = document.getElementById("layer-relations");
+  var selectionBox = document.getElementById("selection-box");
 
   var state = {
     map: null,
@@ -45,6 +46,7 @@
     relations: new Map(),  // id -> path element (cross links)
     selected: new Set(),
     activeId: null,        // the node the floating toolbar belongs to
+    boxSelect: false,      // the Select box tool is armed
     preselected: false,    // the server told us which node comes selected
     draggingId: null,
     pointerNodeId: null,
@@ -60,6 +62,7 @@
   var pan = null;
   var pointers = new Map();
   var pinch = null;
+  var marquee = null;
   var saveTimer = null;
 
   /* ------------------------------------------------------------------ */
@@ -126,6 +129,7 @@
     state.nodes.forEach(function (node) { if (node.pinned) { pinned++; } });
     if (pinned) { parts.push(pinned + " pinned"); }
     if (state.selected.size) { parts.push(state.selected.size + " selected"); }
+    if (state.boxSelect) { parts.push("box select"); }
     if (state.undo.length) { parts.push("undo " + state.undo.length); }
     if (state.hint) { parts.push(state.hint); }
     statusEl.textContent = parts.join("  ·  ");
@@ -660,11 +664,18 @@
 
   function refreshEdgesFor(id) {
     var node = state.nodes.get(id);
+    // The incoming edge belongs to this node (its childId is `id`), not to
+    // its parent. Refreshing the parent's own edge was why a moved node left
+    // its parent connector behind until the next layout sync.
     if (node && node.parent_id !== null && node.parent_id !== undefined) {
-      updateEdgeForChild(node.parent_id);
+      updateEdgeForChild(id);
     }
     childrenOf(id).forEach(function (childId) { updateEdgeForChild(childId); });
     if (node && node.relation_to) { updateRelationFor(id); }
+    // A relation whose target is this node lives on the other endpoint.
+    state.nodes.forEach(function (other) {
+      if (other.id !== id && other.relation_to === id) { updateRelationFor(other.id); }
+    });
   }
 
   function refreshInfo() {
@@ -966,8 +977,27 @@
       }
       state.lastPointerDownAt = now;
       state.pointerNodeId = id;
-      selectNode(id, event.shiftKey);
+      var wasSelected = state.selected.has(id);
+      if (event.shiftKey) {
+        selectNode(id, true);
+        if (!state.selected.has(id)) { return; }  // shift-click removed it from the selection
+      } else if (!wasSelected) {
+        selectNode(id, false);
+      }
+      // Dragging a node that already belongs to a multi-selection moves the
+      // whole group. No single active node, so the floating toolbar hides.
+      if (state.selected.size > 1) {
+        state.activeId = null;
+        syncDom();
+      } else if (wasSelected) {
+        state.activeId = id;
+        syncDom();
+      }
       beginDrag(event, id);
+      return;
+    }
+    if (state.boxSelect || event.shiftKey) {
+      beginMarquee(event);
       return;
     }
     // The empty canvas clears the selection: the toolbar goes away with it.
@@ -985,6 +1015,10 @@
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     }
     if (pinch) { updatePinch(); return; }
+    if (marquee) {
+      updateMarquee(event);
+      return;
+    }
     if (drag) {
       // The pointer is only captured once the node really moves. Capturing it
       // on pointer down would retarget the mouse up to the canvas and break
@@ -1008,6 +1042,10 @@
   function endPointer(event) {
     pointers.delete(event.pointerId);
     if (pointers.size < 2) { pinch = null; }
+    if (marquee) {
+      if (event.type === "pointercancel") { cancelMarquee(); }
+      else { finishMarquee(event); }
+    }
     if (drag) {
       // Release the capture before the mouse up is dispatched, otherwise the
       // browser sees a down on the node and an up on the canvas and never
@@ -1023,12 +1061,14 @@
   svg.addEventListener("pointerup", endPointer);
   svg.addEventListener("pointercancel", endPointer);
   svg.addEventListener("pointerleave", function (event) {
+    if (marquee && event.pointerId === marquee.pointerId) { finishMarquee(event); }
     if (drag && event.pointerId === drag.pointerId) { finishDrag(event); }
   });
 
   function startPinch() {
     var points = Array.from(pointers.values());
     pinch = { distance: distance(points[0], points[1]) };
+    if (marquee) { cancelMarquee(); }
     if (drag) { clearFlipState(); drag = null; svg.classList.remove("dragging"); }
     if (pan) { pan = null; svg.classList.remove("panning"); }
   }
@@ -1044,6 +1084,111 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* box selection                                                      */
+  /* ------------------------------------------------------------------ */
+
+  function beginMarquee(event) {
+    if (pan) { pan = null; svg.classList.remove("panning"); }
+    if (drag) { drag = null; }
+    var wrapRect = canvasWrap.getBoundingClientRect();
+    marquee = {
+      pointerId: event.pointerId,
+      startX: event.clientX - wrapRect.left,
+      startY: event.clientY - wrapRect.top,
+      currentX: event.clientX - wrapRect.left,
+      currentY: event.clientY - wrapRect.top,
+      left: wrapRect.left,
+      top: wrapRect.top,
+      moved: false
+    };
+    try { svg.setPointerCapture(event.pointerId); } catch (e) { /* not fatal */ }
+    if (selectionBox) { selectionBox.hidden = true; }
+  }
+
+  function updateMarquee(event) {
+    if (!marquee || event.pointerId !== marquee.pointerId) { return; }
+    var wrapRect = canvasWrap.getBoundingClientRect();
+    marquee.left = wrapRect.left;
+    marquee.top = wrapRect.top;
+    marquee.currentX = event.clientX - wrapRect.left;
+    marquee.currentY = event.clientY - wrapRect.top;
+    if (Math.abs(marquee.currentX - marquee.startX) > 3 ||
+        Math.abs(marquee.currentY - marquee.startY) > 3) {
+      marquee.moved = true;
+    }
+    if (!selectionBox) { return; }
+    if (!marquee.moved) { selectionBox.hidden = true; return; }
+    var left = Math.min(marquee.startX, marquee.currentX);
+    var top = Math.min(marquee.startY, marquee.currentY);
+    selectionBox.hidden = false;
+    selectionBox.style.left = Math.round(left) + "px";
+    selectionBox.style.top = Math.round(top) + "px";
+    selectionBox.style.width = Math.round(Math.abs(marquee.currentX - marquee.startX)) + "px";
+    selectionBox.style.height = Math.round(Math.abs(marquee.currentY - marquee.startY)) + "px";
+  }
+
+  function clearBoxOverlay() {
+    if (selectionBox) { selectionBox.hidden = true; }
+  }
+
+  function cancelMarquee() {
+    if (!marquee) { return; }
+    try { svg.releasePointerCapture(marquee.pointerId); } catch (e) { /* not fatal */ }
+    marquee = null;
+    clearBoxOverlay();
+  }
+
+  function finishMarquee(event) {
+    if (!marquee || (event && event.pointerId !== marquee.pointerId)) { return; }
+    var box = marquee;
+    marquee = null;
+    clearBoxOverlay();
+    try { svg.releasePointerCapture(box.pointerId); } catch (e) { /* not fatal */ }
+    if (!box.moved) {
+      // A plain click on empty canvas still clears the selection.
+      if (state.selected.size) {
+        state.selected = new Set();
+        state.activeId = null;
+        syncDom();
+      }
+      return;
+    }
+    var clientLeft = box.left + Math.min(box.startX, box.currentX);
+    var clientTop = box.top + Math.min(box.startY, box.currentY);
+    var clientRight = box.left + Math.max(box.startX, box.currentX);
+    var clientBottom = box.top + Math.max(box.startY, box.currentY);
+    var svgRect = svg.getBoundingClientRect();
+    var zoom = state.viewport.z;
+    var picked = [];
+    state.nodes.forEach(function (node, id) {
+      var pos = state.positions.get(id);
+      var info = state.info.get(id);
+      if (!pos || !info) { return; }
+      // Intersection with the painted node box: the junction circle plus the
+      // label pill. Hidden or collapsed nodes have no position and are out.
+      var labelWidth = info.labelWidth || info.width || 0;
+      var labelHeight = info.labelHeight || info.height || 0;
+      var labelLeft = info.labelLeft || 0;
+      var labelTop = info.labelTop || 0;
+      var worldLeft = pos.x + Math.min(-CIRCLE_R, labelLeft);
+      var worldRight = pos.x + Math.max(CIRCLE_R, labelLeft + labelWidth);
+      var worldTop = pos.y + Math.min(-CIRCLE_R, labelTop);
+      var worldBottom = pos.y + Math.max(CIRCLE_R, labelTop + labelHeight);
+      var nodeLeft = svgRect.left + state.viewport.x + worldLeft * zoom;
+      var nodeRight = svgRect.left + state.viewport.x + worldRight * zoom;
+      var nodeTop = svgRect.top + state.viewport.y + worldTop * zoom;
+      var nodeBottom = svgRect.top + state.viewport.y + worldBottom * zoom;
+      if (nodeRight >= clientLeft && nodeLeft <= clientRight &&
+          nodeBottom >= clientTop && nodeTop <= clientBottom) {
+        picked.push(id);
+      }
+    });
+    state.selected = new Set(picked);
+    state.activeId = null;
+    syncDom();
+  }
+
+  /* ------------------------------------------------------------------ */
   /* selection and dragging                                             */
   /* ------------------------------------------------------------------ */
 
@@ -1053,17 +1198,35 @@
     } else {
       state.selected = new Set([id]);
     }
-    // The floating toolbar belongs to the node that was touched last.
-    state.activeId = id;
+    // The floating toolbar belongs to the node that was touched last. A
+    // shift-click that removed the node must not leave the toolbar on it.
+    if (state.selected.has(id)) {
+      state.activeId = id;
+    } else if (state.selected.size) {
+      state.activeId = Array.from(state.selected)[state.selected.size - 1];
+    } else {
+      state.activeId = null;
+    }
     syncDom();
   }
 
   function beginDrag(event, id) {
-    // Pinned descendants stay where the user put them; the rest follows.
-    var ids = [id].concat(descendantIds(id).filter(function (childId) {
-      var child = state.nodes.get(childId);
-      return child && !child.pinned;
-    }));
+    // A multi-selection travels as one block: every selected node moves by
+    // the same delta and keeps its offset to the others. A single node still
+    // brings its unpinned descendants along.
+    var multi = state.selected.size > 1 && state.selected.has(id);
+    var ids;
+    if (multi) {
+      ids = Array.from(state.selected).filter(function (nodeId) {
+        return state.nodes.has(nodeId) && state.positions.has(nodeId);
+      });
+    } else {
+      // Pinned descendants stay where the user put them; the rest follows.
+      ids = [id].concat(descendantIds(id).filter(function (childId) {
+        var child = state.nodes.get(childId);
+        return child && !child.pinned;
+      }));
+    }
     var origins = new Map();
     ids.forEach(function (nodeId) {
       var pos = state.positions.get(nodeId);
@@ -1090,22 +1253,24 @@
       lastX: event.clientX,
       lastY: event.clientY,
       delta: { x: 0, y: 0 },
-      parentId: parentId,
+      parentId: multi ? null : parentId,
       // Only direct children of the centre may change sides.
-      isRootChild: !!(parent && parent.parent_id === null),
+      isRootChild: !multi && !!(parent && parent.parent_id === null),
       startSide: startSide,
       side: 0,
+      multi: multi,
       captured: false,
       raf: null
     };
     state.draggingId = id;
-    var entry = state.dom.get(id);
-    if (entry) {
+    ids.forEach(function (nodeId) {
+      var entry = state.dom.get(nodeId);
+      if (!entry) { return; }
       layerNodes.appendChild(entry.g);  // paint on top while dragging
       var cls = entry.g.getAttribute("class") + " dragging-node";
       entry.g.setAttribute("class", cls);
       entry.last.cls = cls;
-    }
+    });
     svg.classList.add("dragging");
   }
 
@@ -1189,12 +1354,13 @@
     state.draggingId = null;
     svg.classList.remove("dragging");
     if (!current) { return; }
-    var entry = state.dom.get(current.id);
-    if (entry) {
+    current.ids.forEach(function (nodeId) {
+      var entry = state.dom.get(nodeId);
+      if (!entry) { return; }
       var cls = entry.g.getAttribute("class").replace(" dragging-node", "");
       entry.g.setAttribute("class", cls);
       entry.last.cls = cls;
-    }
+    });
     var dx = current.delta.x;
     var dy = current.delta.y;
     if (Math.abs(dx) < 2 && Math.abs(dy) < 2) { return; }
@@ -1215,14 +1381,16 @@
       return;
     }
 
-    var target = document.elementFromPoint(event.clientX, event.clientY);
-    var targetGroup = target && target.closest ? target.closest("g.node") : null;
-    if (targetGroup) {
-      var targetId = parseInt(targetGroup.getAttribute("data-id"), 10);
-      if (targetId !== current.id && descendantIds(current.id).indexOf(targetId) === -1) {
-        pushHistory();
-        mutate("PATCH", "/api/nodes/" + current.id, { parent_id: targetId });
-        return;
+    if (!current.multi) {
+      var target = document.elementFromPoint(event.clientX, event.clientY);
+      var targetGroup = target && target.closest ? target.closest("g.node") : null;
+      if (targetGroup) {
+        var targetId = parseInt(targetGroup.getAttribute("data-id"), 10);
+        if (targetId !== current.id && descendantIds(current.id).indexOf(targetId) === -1) {
+          pushHistory();
+          mutate("PATCH", "/api/nodes/" + current.id, { parent_id: targetId });
+          return;
+        }
       }
     }
 
@@ -2012,6 +2180,17 @@
       .then(function (payload) { applyServerState(payload); })
       .catch(function (err) { setStatus(err.message); });
   });
+  function setBoxSelect(on) {
+    state.boxSelect = !!on;
+    var button = document.getElementById("btn-box-select");
+    if (button) {
+      button.classList.toggle("active", state.boxSelect);
+      button.setAttribute("aria-pressed", state.boxSelect ? "true" : "false");
+    }
+    svg.classList.toggle("box-select", state.boxSelect);
+    updateStatus();
+  }
+  on("btn-box-select", function () { setBoxSelect(!state.boxSelect); });
   on("btn-theme", function () {
     setTheme(currentTheme() === "dark" ? "light" : "dark");
   });
@@ -2052,6 +2231,10 @@
     if (meta && event.key.toLowerCase() === "y") { event.preventDefault(); redo(); return; }
     if (meta && event.key.toLowerCase() === "s") { event.preventDefault(); scheduleViewportSave(); return; }
     if (meta) { return; }
+    if (event.key === "Escape") {
+      if (marquee) { cancelMarquee(); return; }
+      if (state.boxSelect) { setBoxSelect(false); return; }
+    }
     if (event.key === "Tab") { event.preventDefault(); addChild(); return; }
     if (event.key === "Enter") { event.preventDefault(); addSibling(); return; }
     if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); deleteSelected(); }
@@ -2082,6 +2265,7 @@
     state: state,
     get drag() { return drag; },
     get pan() { return pan; },
+    get marquee() { return marquee; },
     reload: load,
     api: api
   };

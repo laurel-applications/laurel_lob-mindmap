@@ -17,10 +17,11 @@ deploy it.
 | --- | --- |
 | Drawing style | **Free text, no boxes**: labels sit next to a hollow junction circle (radius 5.5, 3 px stroke in the branch colour) where a branch splits |
 | Typography | Central topic 24 px bold `#333`, main branches 16 px, deeper levels 13 px `#4A4A4A` |
-| Connectors | Cubic Béziers, 3.2 px, round caps, in the colour of their branch; every line leaves the junction circle at its own height, so the branches fan out instead of piling up on one point |
+| Connectors | Cubic Béziers, 3.2 px, round caps, in the colour of their branch; every line leaves the junction circle at its own height, so the branches fan out instead of piling up on one point, and every line touching a moving node follows the pointer live |
 | No crossed out words | Every label sits on an **opaque pill** the colour of the canvas: the connectors pass under the text, never through it. The label box is measured with the real glyphs (`getBBox`), not with an estimate |
 | Node toolbar | A **floating toolbar over the selected node** with the nine actions: IA/Magia, Formato/Estilo, Texto/Tipografía, Imagen, Adjunto, Enlace, Conector/Relación, Comentario/Nota and Más opciones |
-| Selection | The selected node gets a **blue rounded outline** and a **round blue `+` button** under it that adds a child |
+| Selection | The selected node gets a **blue rounded outline** and a **round blue `+` button** under it that adds a child. **Select box** (or `Shift + drag` on empty canvas) selects every node inside the rectangle; dragging any selected node moves the whole group together, preserving offsets |
+| Group movement | Every selected node keeps its blue outline (the floating toolbar hides without a single active node); the group is pinned where dropped in one bulk save |
 | Tasks | Any leaf can become a task with a **due date, a metric and a frequency** (daily, weekly, monthly, once), and it can be ticked off |
 | Per node extras | A note, a link, an image, an attachment and a cross relation to another node |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
@@ -31,12 +32,12 @@ deploy it.
 | Automatic colours | Every node gets a colour and the **connector and the junction circle take it automatically** - never by hand. A new node inherits the colour of its branch |
 | Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
-| Touch | One finger pans, one finger on a node moves it, two fingers pinch to zoom |
+| Touch | One finger pans, one finger on a node moves it (or the whole selected group), two fingers pinch to zoom; `Select box` is the touch entry point for marquee selection |
 | Inline editing | Double-click a node and the editor opens **exactly over its label**, with the same font, size, colour and alignment; `Enter` saves and `Escape` cancels |
 | Persistence | Every change is written to the database immediately; viewport position is restored on reload |
 | Undo/redo | Snapshot based, restores the whole tree through the API, task metadata included |
 | Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF, and the radial spec format |
-| Keyboard | `Tab` child · `Enter` sibling · `Del` delete · `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo · `Ctrl+S` save viewport |
+| Keyboard | `Tab` child · `Enter` sibling · `Del` delete · `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo · `Ctrl+S` save viewport · `Esc` cancels the box and disarms `Select box` |
 
 ## Quick start (local, SQLite)
 
@@ -123,9 +124,10 @@ user sees them, not through the JSON API:
 ```
 
 They cover the drawing (junction circles, type scale, colours, no overlapping
-labels), the gestures (drag, double click to rename, side switch, delete),
-the chrome (dark mode, toolbar side, manual arrangement, inline editor) and
-the exports. The tests skip themselves when Playwright is not installed.
+labels), the gestures (drag, double click to rename, box selection, group
+drag, live connectors, side switch, delete), the chrome (dark mode, toolbar
+side, manual arrangement, inline editor) and the exports. The tests skip
+themselves when Playwright is not installed.
 
 ## API
 
@@ -227,8 +229,10 @@ curl -X POST http://127.0.0.1:5000/api/maps/import-spec \
   layout: importing a spec pins every node, and every node created afterwards
   is placed once and pinned immediately. Dragging changes only the node the
   user moved (plus any legacy unpinned descendants) and another node never
-  re-balances the map. The automatic layout only runs for new nodes and for
-  explicit API relayout calls; the editor has no `Auto-arrange` button.
+  re-balances the map. A box selection moves as one translated group and pins
+  every member in one bulk request. The automatic layout only runs for new
+  nodes and for explicit API relayout calls; the editor has no `Auto-arrange`
+  button.
 - **Restructuring is limited to the second level.** Only a direct child of the
   root may become the new root (`POST /api/nodes/<id>/flip`). Deeper levels
   keep their hierarchy, because inverting them would scramble the map.
@@ -249,5 +253,6 @@ The editor exposes a small handle in the browser console:
 ```js
 mindmap.state     // nodes, positions, selection, viewport
 mindmap.drag      // active drag (null when idle)
+mindmap.marquee   // active selection rectangle (null when idle)
 mindmap.reload()  // refetch the map
 ```

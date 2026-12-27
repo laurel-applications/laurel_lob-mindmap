@@ -9,7 +9,7 @@ deploy it.
 - **Frontend**: server-rendered Jinja templates + vanilla JS + inline SVG
   (no build step, no npm, no framework)
 - **Storage**: SQLite by default, MySQL through a single `DATABASE_URL`
-- **Tests**: pytest with a hard `--cov-fail-under=90` gate (currently 98%)
+- **Tests**: pytest with a hard `--cov-fail-under=90` gate (currently 97%)
 
 ## Features
 
@@ -24,15 +24,15 @@ deploy it.
 | Tasks | Any leaf can become a task with a **due date, a metric and a frequency** (daily, weekly, monthly, once), and it can be ticked off |
 | Per node extras | A note, a link, an image, an attachment and a cross relation to another node |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
-| Balanced layout | The central topic sits in the **middle** and the branches spread to **both sides**, balanced by how heavy each branch is |
-| Two sided branches | Drag a branch across the centre and it moves to the other side; the tree re-balances around it |
-| Free placement | Drag any node and it is **pinned exactly where you drop it** - the whole branch follows it, connectors included, and the position survives a reload |
+| Balanced first layout | On import the central topic sits in the **middle** and the branches spread to **both sides**, balanced by how heavy each branch is; every node is then pinned so the arrangement is manual from that moment on |
+| Two sided branches | Drag a branch across the centre and it changes sides, staying **pinned exactly where you drop it** |
+| Free placement | Every new or imported node is **pinned exactly where it lands**. Drag any node and only that node moves; nothing re-balances the rest of the map, and the position survives a reload |
 | Make centre | Promote the selected branch to be the new central topic |
 | Automatic colours | Every node gets a colour and the **connector and the junction circle take it automatically** - never by hand. A new node inherits the colour of its branch |
 | Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
 | Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
 | Touch | One finger pans, one finger on a node moves it, two fingers pinch to zoom |
-| Inline editing | Double-click a node to rename it without leaving the canvas |
+| Inline editing | Double-click a node and the editor opens **exactly over its label**, with the same font, size, colour and alignment; `Enter` saves and `Escape` cancels |
 | Persistence | Every change is written to the database immediately; viewport position is restored on reload |
 | Undo/redo | Snapshot based, restores the whole tree through the API, task metadata included |
 | Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF, and the radial spec format |
@@ -124,8 +124,8 @@ user sees them, not through the JSON API:
 
 They cover the drawing (junction circles, type scale, colours, no overlapping
 labels), the gestures (drag, double click to rename, side switch, delete),
-the chrome (dark mode, toolbar side, auto arrange) and the exports. The
-tests skip themselves when Playwright is not installed.
+the chrome (dark mode, toolbar side, manual arrangement, inline editor) and
+the exports. The tests skip themselves when Playwright is not installed.
 
 ## API
 
@@ -223,18 +223,21 @@ curl -X POST http://127.0.0.1:5000/api/maps/import-spec \
   immediately; the server confirms afterwards.
 - **SQLite runs in WAL mode.** The default rollback journal fsyncs several
   times per commit (~85 ms on a network disk); WAL brings it to ~0.3 ms.
-- **Free placement with pinned nodes.** The tidy tree is the *relative* layout.
-  A node the user drags becomes **pinned** and keeps the absolute position it
-  was dropped on; every other node follows its parent. `Auto-arrange` releases
-  all pins and hands the map back to the automatic layout.
+- **Manual placement with pinned nodes.** The balanced tree is only the first
+  layout: importing a spec pins every node, and every node created afterwards
+  is placed once and pinned immediately. Dragging changes only the node the
+  user moved (plus any legacy unpinned descendants) and another node never
+  re-balances the map. The automatic layout only runs for new nodes and for
+  explicit API relayout calls; the editor has no `Auto-arrange` button.
 - **Restructuring is limited to the second level.** Only a direct child of the
   root may become the new root (`POST /api/nodes/<id>/flip`). Deeper levels
   keep their hierarchy, because inverting them would scramble the map.
-- **The layout is a balanced mind map.** The central topic is at the origin,
-  its branches are distributed left and right by subtree weight, and the left
-  side is mirrored. Every branch stores the side it belongs to (`nodes.side`),
-  so a branch the user moved to the left stays there; `Auto-arrange` tidies
-  the tree again without losing that choice.
+- **The layout is a balanced mind map only for the first paint.** The central
+  topic is at the origin, its branches are distributed left and right by
+  subtree weight, and the left side is mirrored. Every branch stores the side
+  it belongs to (`nodes.side`), so a branch dragged across the centre changes
+  side but remains pinned at the drop point; the rest of the tree does not
+  move on its own.
 - **The theme re-tunes the nodes.** Colours travel as CSS variables
   (`--node-fill`, `--node-text`) and the dark theme re-mixes them, so a pastel
   card becomes a deep tinted card instead of a white slab on a dark canvas.

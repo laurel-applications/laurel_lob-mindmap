@@ -215,3 +215,13 @@ def test_the_shipped_mi_vida_spec_keeps_the_original_labels():
         "Pedi cierto conexion humana",
         "Soy muy desconfiado",
     ]
+
+
+def test_the_imported_map_is_pinned_so_nothing_moves_on_its_own(db_session):
+    map_id = services.import_spec(_shipped_spec()).id
+
+    nodes = db_session.query(Node).filter(Node.map_id == map_id).all()
+
+    assert nodes
+    assert all(node.pinned for node in nodes)
+    assert any(node.pos_x != 0 or node.pos_y != 0 for node in nodes)

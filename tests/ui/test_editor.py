@@ -163,6 +163,41 @@ def test_double_clicking_renames_a_node(editor, live_server, simple_map):
     assert any(node["text"] == "Renamed branch" for node in payload["nodes"])
 
 
+def test_the_inline_editor_sits_exactly_over_the_node_label(editor):
+    node = editor.locator("#layer-nodes > g.node").nth(1)
+    node.dblclick()
+    editor.wait_for_selector("#node-editor:not([hidden])")
+
+    geometry = editor.evaluate(
+        """() => {
+             const input = document.getElementById('node-editor');
+             const box = input.getBoundingClientRect();
+             const label = document.querySelector(
+               '#layer-nodes > g.node text[style*="visibility: hidden"]'
+             ).getBoundingClientRect();
+             const group = document.querySelector(
+               '#layer-nodes > g.node text[style*="visibility: hidden"]'
+             ).closest('g.node');
+             const info = window.mindmap.state.info.get(Number(group.getAttribute('data-id')));
+             return {
+               anchor: info.anchor,
+               inputLeft: box.left, inputRight: box.right, inputTop: box.top,
+               inputCenter: box.left + box.width / 2,
+               labelLeft: label.left, labelRight: label.right, labelTop: label.top,
+               labelCenter: label.left + label.width / 2,
+             };
+           }"""
+    )
+
+    assert abs(geometry["inputTop"] - geometry["labelTop"]) <= 2
+    if geometry["anchor"] == "end":
+        assert abs(geometry["inputRight"] - geometry["labelRight"]) <= 2
+    elif geometry["anchor"] == "middle":
+        assert abs(geometry["inputCenter"] - geometry["labelCenter"]) <= 2
+    else:
+        assert abs(geometry["inputLeft"] - geometry["labelLeft"]) <= 2
+
+
 def test_moving_a_branch_across_the_centre_switches_its_side(editor, live_server, simple_map):
     # The branch is dragged past the central topic, so it has to land on the
     # other half of the canvas.
@@ -184,8 +219,11 @@ def test_moving_a_branch_across_the_centre_switches_its_side(editor, live_server
     editor.wait_for_timeout(800)
 
     status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
-    sides = [node["side"] for node in payload["nodes"] if node["parent_id"] is not None]
-    assert -1 in sides
+    moved = [node for node in payload["nodes"] if node["parent_id"] is not None]
+    assert -1 in [node["side"] for node in moved]
+    # The branch stays pinned where it was dropped; the layout does not snap
+    # it back to an automatic spot.
+    assert any(node["side"] == -1 and node["pinned"] is True for node in moved)
 
 
 # --------------------------------------------------------------------------- #
@@ -213,20 +251,45 @@ def test_the_theme_is_kept_after_a_reload(editor):
     assert editor.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
 
 
-def test_auto_arrange_spreads_the_branches_on_both_sides(editor):
-    editor.click("#btn-arrange")
-    editor.wait_for_timeout(700)
+def test_the_arrangement_is_manual_and_only_the_dragged_node_moves(editor, live_server, simple_map):
+    # The arrangement is done by hand: a node stays exactly where it was
+    # dropped and nothing else moves on its own.
+    assert editor.locator("#btn-arrange").count() == 0
 
-    sides = editor.evaluate(
-        """() => {
-             const st = window.mindmap.state;
-             const rootId = Array.from(st.nodes.values()).find((n) => n.parent_id === null).id;
-             return Array.from(st.nodes.values())
-               .filter((n) => n.parent_id === rootId)
-               .map((n) => Math.sign(st.positions.get(n.id).x));
-           }"""
-    )
-    assert -1 in sides and 1 in sides
+    def positions():
+        status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+        return {node["text"]: (node["pos_x"], node["pos_y"]) for node in payload["nodes"]}
+
+    before = positions()
+
+    node = editor.locator("#layer-nodes > g.node", has_text="Branch B").first
+    box = node.bounding_box()
+    editor.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    editor.mouse.down()
+    editor.mouse.move(box["x"] + box["width"] / 2 + 90, box["y"] + box["height"] / 2 + 40, steps=8)
+    editor.mouse.up()
+    editor.wait_for_timeout(800)
+
+    after = positions()
+    assert after["Branch B"] != before["Branch B"]
+    # The rest of the map did not move.
+    assert after["Branch A"] == before["Branch A"]
+    assert after["Leaf"] == before["Leaf"]
+    assert after["Central idea"] == before["Central idea"]
+
+
+def test_a_new_node_is_placed_next_to_its_parent_and_stays_there(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    editor.click("#btn-child")
+    editor.wait_for_timeout(800)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    children = [node for node in payload["nodes"] if node["text"] == "New idea"]
+    assert children
+    # The new node is pinned: it will not move on its own any more.
+    assert children[0]["pinned"] is True
 
 
 def test_the_toolbar_is_on_the_right(editor):

@@ -809,3 +809,19 @@ def test_the_seed_cli_command_is_a_no_op_with_a_map(app, sample_map):
 
     assert result.exit_code == 0
     assert len(services.list_maps()) == 1
+
+
+def test_a_new_node_is_pinned_so_the_arrangement_stays_manual(db_session, sample_map):
+    node = services.create_node(sample_map, {"text": "Manual"})
+
+    # The node is placed once and then it stays exactly where it is.
+    assert node.pinned is True
+    assert node.pos_x != 0 or node.pos_y != 0
+
+
+def test_a_node_with_an_explicit_position_keeps_it(db_session, sample_map):
+    node = services.create_node(sample_map, {"text": "Placed", "pos_x": 12.0, "pos_y": -34.0})
+
+    assert node.pos_x == 12.0
+    assert node.pos_y == -34.0
+    assert node.pinned is True

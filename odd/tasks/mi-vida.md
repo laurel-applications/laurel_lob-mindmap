@@ -165,3 +165,41 @@ contrast.
 | Labels overlapping their junction circle | **0** |
 | UI tests | 32 passed |
 | Full suite | 229 passed, coverage 97.48% |
+
+## Iteration 9 - the two changes asked for the live map
+
+The user asked for two changes: the text editor has to appear **on top of the
+node** instead of in a separate box, and the node arrangement has to be
+**manual**: every node stays where the user puts it, with no automatic
+repositioning.
+
+### What changed
+
+- [x] The inline editor is an invisible overlay with the same font, size,
+      weight, colour and alignment as the label. It is positioned from the
+      measured label box plus the node position inside the viewport, so it
+      covers the SVG text exactly; the label is hidden while editing.
+- [x] The inline editor regression test checks the overlay alignment against
+      the real label box for every text anchor (`start`, `middle`, `end`).
+- [x] Every node is pinned after an import (`pin_every_node`), and every new
+      node is positioned once and pinned immediately (`_pin_new_node`).
+- [x] Dragging a node saves its position with `pinned=true`; crossing the
+      centre changes `side` without releasing the pin or re-balancing.
+- [x] `Auto-arrange` is gone from the UI and its handler is gone from the
+      client bundle. The backend layout endpoint remains for API callers.
+- [x] The label direction and the dragging maths are position-first, so a
+      manually placed node keeps its side even when it has no stored `side`.
+- [x] The live `Mi vida` map (48 nodes) was pinned with the bulk positions
+      endpoint; the LAN server was restarted and the live editor was checked
+      visually (`/tmp/opencode/edit.png`).
+
+### Verified
+
+| Check | Result |
+| --- | --- |
+| Inline editor alignment | exact overlay on `Fisica` at 150 % zoom |
+| `node --check app/static/js/editor.js` | passed |
+| UI regression test for the overlay | passed |
+| Full suite | 234 passed, coverage 97.24% |
+| LAN server | `http://192.168.20.30:5000/maps/1` → `200` |
+| Live map | 48 nodes, all pinned, `Fisica` selected |

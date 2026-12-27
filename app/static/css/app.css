@@ -269,18 +269,19 @@ button.primary:hover { filter: brightness(1.07); }
   stroke-linecap: round;
 }
 
+/* The editor of a label sits exactly on the label: no box, no frame, the
+   same font and the same colour. What you write replaces the text in place. */
 .node-editor {
   position: absolute;
-  z-index: 5;
-  font-size: 13px;
-  padding: 4px 8px;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  text-align: center;
-  min-width: 120px;
-  box-shadow: 0 4px 14px var(--shadow);
+  z-index: 6;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  min-width: 40px;
 }
 
 .statusbar {

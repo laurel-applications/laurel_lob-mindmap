@@ -168,6 +168,7 @@
         collapsed: !!node.collapsed,
         pos_x: node.pos_x || 0,
         pos_y: node.pos_y || 0,
+        pinned: !!node.pinned,
         sort_order: node.sort_order || 0,
         // The task metadata travels with the tree: an undo must not wipe the
         // due date, the metric or the note of a node.
@@ -282,19 +283,20 @@
   }
 
   function directionOf(node) {
-    var current = node;
-    while (current) {
-      if (current.parent_id === null || current.parent_id === undefined) { break; }
-      if (current.side) { return current.side; }
-      current = state.nodes.get(current.parent_id);
-    }
-    // No side was ever stored (a map imported before the branches could be
-    // moved): the position of the node decides which way its label grows.
+    // The arrangement is manual: where the node sits decides which way its
+    // label grows. The stored side is only the fallback for a node that has
+    // no position yet.
     var root = rootNode();
     var pos = state.positions.get(node.id);
     var rootPos = root ? state.positions.get(root.id) : null;
     if (pos && rootPos && Math.abs(pos.x - rootPos.x) > 1) {
       return pos.x < rootPos.x ? -1 : 1;
+    }
+    var current = node;
+    while (current) {
+      if (current.parent_id === null || current.parent_id === undefined) { break; }
+      if (current.side) { return current.side; }
+      current = state.nodes.get(current.parent_id);
     }
     return 1;
   }
@@ -429,6 +431,9 @@
     if (last.weight !== weight) { entry.text.setAttribute("font-weight", weight); last.weight = weight; }
     var fill = textColorFor(info.level);
     if (last.fill !== fill) { entry.text.setAttribute("fill", fill); last.fill = fill; }
+    // While the node is being written, its label steps aside for the editor.
+    var visibility = editingId === node.id ? "hidden" : "";
+    if (entry.text.style.visibility !== visibility) { entry.text.style.visibility = visibility; }
     if (last.tspanX !== x) {
       Array.prototype.forEach.call(entry.text.childNodes, function (tspan) {
         tspan.setAttribute("x", String(x));
@@ -447,6 +452,13 @@
     // The layout works with the measured width from now on.
     info.width = labelWidth;
     info.height = labelHeight;
+    // The box of the label in the node's own frame: the inline editor sits
+    // exactly on top of it.
+    info.labelLeft = labelLeft;
+    info.labelTop = labelTop;
+    info.labelWidth = labelWidth;
+    info.labelHeight = labelHeight;
+    info.anchor = anchor;
 
     // The opaque pill behind the label: it keeps the connectors from
     // crossing the text and it separates the glyphs from the canvas. The
@@ -1187,10 +1199,17 @@
     var dy = current.delta.y;
     if (Math.abs(dx) < 2 && Math.abs(dy) < 2) { return; }
 
-    // Cross the centre: the branch changes sides and the tree re-balances.
+    // Cross the centre: the branch changes sides and stays exactly where it
+    // was dropped. The arrangement is manual: nothing re-balances on its own.
     if (current.side !== 0) {
+      var sidePos = state.positions.get(current.id);
+      var sidePayload = { side: current.side, pinned: true };
+      if (sidePos) {
+        sidePayload.pos_x = sidePos.x;
+        sidePayload.pos_y = sidePos.y;
+      }
       pushHistory();
-      api("PATCH", "/api/nodes/" + current.id, { side: current.side, pinned: false })
+      api("PATCH", "/api/nodes/" + current.id, sidePayload)
         .then(function (payload) { applyServerState(payload); })
         .catch(function (err) { setStatus(err.message); load(); });
       return;
@@ -1207,16 +1226,17 @@
       }
     }
 
-    // One request for the whole dragged branch: the node is pinned at the
-    // exact spot it was dropped, its unpinned descendants follow it.
-    var pos = state.positions.get(current.id);
-    if (!pos) { return; }
+    // One request for the whole dragged branch: every node that moved is
+    // pinned at the exact spot it was dropped on. The arrangement is manual:
+    // nothing moves again on its own.
+    var items = current.ids.map(function (id) {
+      var pos = state.positions.get(id);
+      if (!pos) { return null; }
+      return { id: id, pos_x: pos.x, pos_y: pos.y, pinned: true };
+    }).filter(function (item) { return item !== null; });
+    if (!items.length) { return; }
     pushHistory();
-    mutate("PATCH", "/api/nodes/" + current.id, {
-      pos_x: pos.x,
-      pos_y: pos.y,
-      pinned: true
-    });
+    mutate("PATCH", "/api/maps/" + MAP_ID + "/nodes/positions", { items: items });
   }
 
   /* ------------------------------------------------------------------ */
@@ -1226,21 +1246,44 @@
   var editingId = null;
   var editingOpenedAt = 0;
 
+  // The editor is drawn ON the node: it takes the place of the label, with
+  // the same font, the same colour and the same alignment. There is no box
+  // floating next to the text.
   function beginEdit(id) {
     var node = state.nodes.get(id);
-    var pos = state.positions.get(id);
-    if (!node || !pos) { return; }
+    var info = state.info.get(id);
+    var entry = state.dom.get(id);
+    if (!node || !info || !entry) { return; }
     editingId = id;
+
+    var zoom = state.viewport.z;
+    var pos = state.positions.get(id);
     var svgRect = svg.getBoundingClientRect();
     var wrapRect = canvasWrap.getBoundingClientRect();
-    var left = svgRect.left - wrapRect.left + (pos.x - NODE_W / 2) * state.viewport.z;
-    var top = svgRect.top - wrapRect.top + (pos.y - NODE_H / 2) * state.viewport.z;
+    var labelWidth = (info.labelWidth || info.width) * zoom;
+    var labelHeight = (info.labelHeight || info.height) * zoom;
+    var width = labelWidth + 24;
+    var height = labelHeight + 6;
+    var left = svgRect.left - wrapRect.left + state.viewport.x + ((pos.x || 0) + (info.labelLeft || 0)) * zoom;
+    var top = svgRect.top - wrapRect.top + state.viewport.y + ((pos.y || 0) + (info.labelTop || 0)) * zoom;
+    if (info.anchor === "end") { left = left + labelWidth - width; }
+    else if (info.anchor === "middle") { left = left + labelWidth / 2 - width / 2; }
+
+    var computed = window.getComputedStyle(entry.text);
     editorInput.style.left = Math.round(left) + "px";
     editorInput.style.top = Math.round(top) + "px";
-    editorInput.style.width = Math.round(NODE_W * state.viewport.z) + "px";
-    editorInput.style.height = Math.round(NODE_H * state.viewport.z) + "px";
+    editorInput.style.width = Math.round(width) + "px";
+    editorInput.style.height = Math.round(height) + "px";
+    editorInput.style.fontSize = (info.size * zoom) + "px";
+    editorInput.style.fontWeight = computed.fontWeight;
+    editorInput.style.fontFamily = computed.fontFamily;
+    editorInput.style.color = computed.fill;
+    editorInput.style.textAlign = info.anchor === "end" ? "right" : (info.anchor === "middle" ? "center" : "left");
+    editorInput.style.lineHeight = Math.round(height) + "px";
     editorInput.value = node.text;
     editorInput.hidden = false;
+    // The label steps aside while it is being written.
+    entry.text.style.visibility = "hidden";
     editingOpenedAt = Date.now();
     // The browser moves the focus to the pressed element after the pointer
     // down, so the editor is focused a tick later.
@@ -1251,11 +1294,18 @@
     }, 0);
   }
 
+  function endEdit() {
+    if (editingId === null) { return; }
+    var entry = state.dom.get(editingId);
+    if (entry) { entry.text.style.visibility = ""; }
+  }
+
   function commitEdit() {
     if (editingId === null) { return; }
     var id = editingId;
     editingId = null;
     editorInput.hidden = true;
+    endEdit();
     var value = editorInput.value.trim();
     var node = state.nodes.get(id);
     if (!node || !value || value === node.text) { return; }
@@ -1268,7 +1318,11 @@
 
   editorInput.addEventListener("keydown", function (event) {
     if (event.key === "Enter") { event.preventDefault(); commitEdit(); }
-    if (event.key === "Escape") { editingId = null; editorInput.hidden = true; }
+    if (event.key === "Escape") {
+      editingId = null;
+      editorInput.hidden = true;
+      endEdit();
+    }
   });
   editorInput.addEventListener("blur", function () {
     // The blur that comes right after opening is the browser moving the
@@ -1950,10 +2004,6 @@
   on("btn-collapse", toggleCollapse);
   on("btn-undo", undo);
   on("btn-redo", redo);
-  on("btn-arrange", function () {
-    pushHistory();
-    mutate("POST", "/api/maps/" + MAP_ID + "/arrange");
-  });
   on("btn-make-root", function () {
     var node = selectedNode();
     if (!node) { return; }

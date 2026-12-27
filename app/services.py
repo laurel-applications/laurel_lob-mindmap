@@ -186,7 +186,25 @@ def create_node(mind_map: MindMap, payload: dict) -> Node:
         node.edge_color = derive_edge_color(node.color)
 
     db.session.commit()
+    _pin_new_node(mind_map, node, "pos_x" in payload or "pos_y" in payload)
     return node
+
+
+def _pin_new_node(mind_map: MindMap, node: Node, keep_position: bool = False) -> None:
+    """Place a new node and pin it: the arrangement is manual.
+
+    The automatic layout only decides where the node appears for the first
+    time. From that moment it stays exactly where it is.
+    """
+    if not keep_position:
+        positions = layout_for_map(mind_map)
+        position = positions.get(node.id)
+        if not position:
+            return
+        node.pos_x = position[0]
+        node.pos_y = position[1]
+    node.pinned = True
+    db.session.commit()
 
 
 def _has_branch_colour(node: Node | None) -> bool:
@@ -608,7 +626,27 @@ def import_spec(payload: dict) -> MindMap:
         _import_branch(mind_map, root, branch, index)
 
     db.session.commit()
+    pin_every_node(mind_map)
     return mind_map
+
+
+def pin_every_node(mind_map: MindMap) -> None:
+    """Freeze the arrangement of a map: from now on the user places the nodes.
+
+    The automatic layout decides where every node sits for the first time,
+    and then each node is pinned: nothing moves on its own any more.
+    """
+    positions = layout_for_map(mind_map)
+    changed = False
+    for node in mind_map.nodes:
+        position = positions.get(node.id)
+        if position and (node.pos_x, node.pos_y, node.pinned) != (position[0], position[1], True):
+            node.pos_x = position[0]
+            node.pos_y = position[1]
+            node.pinned = True
+            changed = True
+    if changed:
+        db.session.commit()
 
 
 def seed_mi_vida_if_empty() -> int | None:
@@ -706,6 +744,7 @@ def _build_node_tree(mind_map: MindMap, data: dict, parent: Node | None) -> Node
         collapsed=bool(data.get("collapsed")),
         pos_x=float(data.get("pos_x") or 0.0),
         pos_y=float(data.get("pos_y") or 0.0),
+        pinned=bool(data.get("pinned")),
         sort_order=int(data.get("sort_order") or 0),
     )
     # The task metadata travels with the tree: an undo must not wipe the due

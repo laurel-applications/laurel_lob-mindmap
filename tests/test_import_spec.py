@@ -202,7 +202,16 @@ def test_the_shipped_mi_vida_spec_keeps_the_original_labels():
 
     # The typos of the original map are part of the data: they stay.
     assert "Conseguir 1 cliente freenlance" in nodes
-    assert "Terapia, conocerme,\nNo seincible a los demas, pero si\nalo mio\nPedi cierto conexion humana,\nSoy muy desconfiado" in nodes
     assert "Cambiar de vivienda," in nodes
     assert "Ir el nevado" in nodes
     assert "Ir a santa marca con Ama" in nodes
+
+    # The four notes of the mind are four leaves of their own, not one block
+    # of text: each one gets its own connector.
+    mental = nodes["Mental"]["children"]
+    assert [child["label"] for child in mental] == [
+        "Terapia, conocerme",
+        "No seincible a los demas, pero si alo mio",
+        "Pedi cierto conexion humana",
+        "Soy muy desconfiado",
+    ]

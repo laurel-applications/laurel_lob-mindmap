@@ -463,3 +463,32 @@ def test_replace_tree_rejects_an_invalid_root(client, sample_map):
 
 def test_replace_tree_of_an_unknown_map_returns_404(client):
     assert client.put("/api/maps/4242/tree", json={"root": None}).status_code == 404
+
+
+def test_replacing_the_tree_keeps_the_task_metadata(client, sample_map):
+    root_id = _root_id(client, sample_map.id)
+    tree = {
+        "text": "Central idea",
+        "type": "task",
+        "due_date": "2026-03-01",
+        "metric": "3 veces por semana",
+        "frequency": "daily",
+        "checked": True,
+        "note": "revisar",
+        "selected": True,
+        "children": [],
+    }
+
+    response = client.put(
+        f"/api/maps/{sample_map.id}/tree", json={"title": "Tree", "root": tree}
+    )
+
+    assert response.status_code == 200
+    node = response.get_json()["nodes"][0]
+    assert node["type"] == "task"
+    assert node["due_date"] == "2026-03-01"
+    assert node["metric"] == "3 veces por semana"
+    assert node["frequency"] == "daily"
+    assert node["checked"] is True
+    assert node["note"] == "revisar"
+    assert node["selected"] is True

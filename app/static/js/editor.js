@@ -12,12 +12,12 @@
   var CIRCLE_R = 5.5;          // junction circle radius
   var CIRCLE_GAP = 8;          // space between the circle and the label
   var JUNCTION_WIDTH = 3;
-  var ROOT_FONT = 20;
-  var BRANCH_FONT = 15;
-  var LEAF_FONT = 13.5;
+  var ROOT_FONT = 24;
+  var BRANCH_FONT = 16;
+  var LEAF_FONT = 13;
   var ROOT_TEXT_COLOR = "#333333";
   var BRANCH_TEXT_COLOR = "#333333";
-  var LEAF_TEXT_COLOR = "#3A3A3A";
+  var LEAF_TEXT_COLOR = "#4A4A4A";
 
   var root = document.getElementById("editor");
   if (!root) { return; }
@@ -30,6 +30,9 @@
   var editorInput = document.getElementById("node-editor");
   var statusEl = document.getElementById("status");
   var canvasWrap = document.getElementById("canvas-wrap");
+  var nodeToolbar = document.getElementById("node-toolbar");
+  var nodePanel = document.getElementById("node-panel");
+  var layerRelations = document.getElementById("layer-relations");
 
   var state = {
     map: null,
@@ -39,7 +42,10 @@
     info: new Map(),       // id -> drawing info (level, direction, width...)
     dom: new Map(),        // id -> {g, rect, text, badge, last}
     edges: new Map(),      // childId -> path element
+    relations: new Map(),  // id -> path element (cross links)
     selected: new Set(),
+    activeId: null,        // the node the floating toolbar belongs to
+    preselected: false,    // the server told us which node comes selected
     draggingId: null,
     pointerNodeId: null,
     lastPointerDownAt: 0,
@@ -163,6 +169,22 @@
         pos_x: node.pos_x || 0,
         pos_y: node.pos_y || 0,
         sort_order: node.sort_order || 0,
+        // The task metadata travels with the tree: an undo must not wipe the
+        // due date, the metric or the note of a node.
+        type: node.type || "node",
+        checked: !!node.checked,
+        due_date: node.due_date || "",
+        metric: node.metric || "",
+        frequency: node.frequency || "",
+        selected: !!node.selected,
+        note: node.note || "",
+        url: node.url || "",
+        attachment: node.attachment || "",
+        image: node.image || "",
+        font_size: node.font_size || 0,
+        font_weight: node.font_weight || 0,
+        relation_to: node.relation_to === undefined ? null : node.relation_to,
+        relation_label: node.relation_label || "",
         children: childrenOf(node.id).map(function (childId) {
           return build(state.nodes.get(childId));
         })
@@ -235,6 +257,20 @@
     return longest * size * 0.52;
   }
 
+  // The real box of the rendered label. The estimate above is only a
+  // fallback: a connector that ends in the middle of a word draws a line
+  // through the text.
+  function measureLabel(entry) {
+    if (!entry.text.getBBox) { return { x: 0, y: 0, width: 0, height: 0 }; }
+    var box;
+    try {
+      box = entry.text.getBBox();
+    } catch (error) {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+    return { x: box.x, y: box.y, width: box.width, height: box.height };
+  }
+
   function levelOf(node) {
     var level = 0;
     var current = node;
@@ -248,9 +284,17 @@
   function directionOf(node) {
     var current = node;
     while (current) {
-      if (current.parent_id === null || current.parent_id === undefined) { return 0; }
+      if (current.parent_id === null || current.parent_id === undefined) { break; }
       if (current.side) { return current.side; }
       current = state.nodes.get(current.parent_id);
+    }
+    // No side was ever stored (a map imported before the branches could be
+    // moved): the position of the node decides which way its label grows.
+    var root = rootNode();
+    var pos = state.positions.get(node.id);
+    var rootPos = root ? state.positions.get(root.id) : null;
+    if (pos && rootPos && Math.abs(pos.x - rootPos.x) > 1) {
+      return pos.x < rootPos.x ? -1 : 1;
     }
     return 1;
   }
@@ -258,13 +302,17 @@
   function nodeInfo(node) {
     var level = levelOf(node);
     var hasChildren = (state.children.get(node.id) || []).length > 0;
-    var size = fontSizeFor(level);
+    var size = node.font_size > 0 ? node.font_size : fontSizeFor(level);
+    var lines = String(node.text || "").split("\n").length;
     return {
       level: level,
       isRoot: level === 0,
       dir: directionOf(node),
       hasChildren: hasChildren,
       size: size,
+      lines: lines,
+      // 0 means "the weight of the level".
+      weight: node.font_weight > 0 ? node.font_weight : (level === 0 ? 700 : (level === 1 ? 600 : 400)),
       width: estimateWidth(node.text || "", size),
       color: node.color || NEUTRAL_EDGE,
       multiline: String(node.text || "").indexOf("\n") !== -1
@@ -285,30 +333,77 @@
     // An invisible area makes the whole label easy to grab, not only the
     // glyphs the pointer happens to land on.
     var hit = svgEl("rect", { "class": "hit", "fill": "transparent", "pointer-events": "all" });
+    // The opaque pill behind the label: it keeps the connectors from
+    // crossing the text.
+    var labelBg = svgEl("rect", { "class": "label-bg", rx: 8, ry: 8, "pointer-events": "none" });
+    // The blue rounded outline of the selected node. The nodes have no box of
+    // their own, so the outline is an element of its own.
+    var selection = svgEl("rect", {
+      "class": "selection", "rx": 6, "ry": 6, "fill": "none", "stroke-width": 2
+    });
+    // The blue round button that adds a child under the selected node.
+    var addChild = svgEl("g", { "class": "add-child" });
+    var addCircle = svgEl("circle", { "cx": 0, "cy": 0, "r": 10, "stroke-width": 2 });
+    var addGlyph = svgEl("text", { "text-anchor": "middle", "dominant-baseline": "central" });
+    addGlyph.textContent = "+";
+    addChild.appendChild(addCircle);
+    addChild.appendChild(addGlyph);
+    // The tick box of a task.
+    var taskCheck = svgEl("g", { "class": "task-check" });
+    var checkCircle = svgEl("circle", { "cx": 0, "cy": 0, "r": 6 });
+    var checkGlyph = svgEl("path", { "d": "M -3 0 L -1 2.6 L 3.2 -2" });
+    taskCheck.appendChild(checkCircle);
+    taskCheck.appendChild(checkGlyph);
+    // The badges (due date, metric, frequency, note, attachment) and the image.
+    var badges = svgEl("g", { "class": "badges" });
+    var badgeText = svgEl("text", { "class": "node-badge", "text-anchor": "middle" });
+    badges.appendChild(badgeText);
+    var badgeTitle = svgEl("title");
+    badges.appendChild(badgeTitle);
+    var linkBadge = svgEl("g", { "class": "link-badge" });
+    var linkGlyph = svgEl("text", { "class": "node-badge", "text-anchor": "middle" });
+    linkGlyph.textContent = "🔗";
+    linkBadge.appendChild(linkGlyph);
+    var image = svgEl("image", {
+      "class": "node-image", "width": 64, "height": 40, "preserveAspectRatio": "xMidYMid meet"
+    });
     group.appendChild(title);
     group.appendChild(hit);
+    group.appendChild(labelBg);
+    group.appendChild(selection);
     group.appendChild(circle);
     group.appendChild(text);
-    return { g: group, title: title, hit: hit, circle: circle, text: text, last: {} };
+    group.appendChild(taskCheck);
+    group.appendChild(badges);
+    group.appendChild(linkBadge);
+    group.appendChild(image);
+    group.appendChild(addChild);
+    return {
+      g: group, title: title, hit: hit, labelBg: labelBg, selection: selection, circle: circle,
+      text: text, taskCheck: taskCheck, badges: badges, badgeText: badgeText,
+      badgeTitle: badgeTitle, linkBadge: linkBadge, image: image,
+      addChild: addChild, last: {}
+    };
   }
 
   function updateNodeElement(entry, node, pos, info) {
     var last = entry.last;
     applyNodeTransform(entry, pos);
 
-    // The label: one tspan per line.
+    // The label: one tspan per line. Every line starts at the anchor of the
+    // label, so the text keeps its offset from the junction circle.
     var lines = String(node.text || "").split("\n");
     if (last.label !== node.text) {
       while (entry.text.firstChild) { entry.text.removeChild(entry.text.firstChild); }
       lines.forEach(function (line, index) {
         var tspan = document.createElementNS(SVG_NS, "tspan");
-        tspan.setAttribute("x", "0");
         tspan.setAttribute("dy", index === 0 ? "0" : String(info.size * 1.35));
         tspan.textContent = line;
         entry.text.appendChild(tspan);
       });
       entry.title.textContent = node.text;
       last.label = node.text;
+      last.tspanX = null;
     }
 
     // Where the label sits relative to the anchor. Everything is expressed in
@@ -325,22 +420,156 @@
     }
     var y = -(lines.length - 1) * info.size * 1.35 / 2;
 
-    // The grab area follows the label.
-    var left = anchor === "middle" ? x - info.width / 2 : (anchor === "end" ? x - info.width : x);
-    var height = lines.length * info.size * 1.35;
-    entry.hit.setAttribute("x", left - 4);
-    entry.hit.setAttribute("y", y - height / 2 - 3);
-    entry.hit.setAttribute("width", info.width + 8);
-    entry.hit.setAttribute("height", height + 6);
-
+    // The font of the label has to be settled before it can be measured.
     if (last.x !== x) { entry.text.setAttribute("x", x); last.x = x; }
     if (last.y !== y) { entry.text.setAttribute("y", y); last.y = y; }
     if (last.anchor !== anchor) { entry.text.setAttribute("text-anchor", anchor); last.anchor = anchor; }
     if (last.size !== info.size) { entry.text.setAttribute("font-size", info.size); last.size = info.size; }
-    var weight = info.level === 0 ? "700" : (info.level === 1 ? "600" : "400");
+    var weight = String(info.weight);
     if (last.weight !== weight) { entry.text.setAttribute("font-weight", weight); last.weight = weight; }
     var fill = textColorFor(info.level);
     if (last.fill !== fill) { entry.text.setAttribute("fill", fill); last.fill = fill; }
+    if (last.tspanX !== x) {
+      Array.prototype.forEach.call(entry.text.childNodes, function (tspan) {
+        tspan.setAttribute("x", String(x));
+      });
+      last.tspanX = x;
+    }
+
+    // The real geometry of the label. The estimate is only a fallback for the
+    // very first paint, before the browser can measure the glyphs: a connector
+    // that ends in the middle of a word is a line through the text.
+    var box = measureLabel(entry);
+    var labelWidth = box.width > 0 ? box.width : info.width;
+    var labelLeft = box.width > 0 ? box.x : (anchor === "middle" ? x - labelWidth / 2 : (anchor === "end" ? x - labelWidth : x));
+    var labelTop = box.height > 0 ? box.y : y - info.lines * info.size * 1.35 / 2;
+    var labelHeight = box.height > 0 ? box.height : info.lines * info.size * 1.35;
+    // The layout works with the measured width from now on.
+    info.width = labelWidth;
+    info.height = labelHeight;
+
+    // The opaque pill behind the label: it keeps the connectors from
+    // crossing the text and it separates the glyphs from the canvas. The
+    // junction circle is painted on top of it, so it stays visible.
+    var pillLeft = labelLeft - 10;
+    var pillRight = labelLeft + labelWidth + 10;
+    entry.labelBg.setAttribute("x", pillLeft);
+    entry.labelBg.setAttribute("y", labelTop - 5);
+    entry.labelBg.setAttribute("width", Math.max(1, pillRight - pillLeft));
+    entry.labelBg.setAttribute("height", labelHeight + 10);
+    entry.labelBg.setAttribute("rx", 8);
+    entry.labelBg.setAttribute("ry", 8);
+
+    // The grab area follows the label.
+    entry.hit.setAttribute("x", labelLeft - 10);
+    entry.hit.setAttribute("y", labelTop - 4);
+    entry.hit.setAttribute("width", labelWidth + 20);
+    entry.hit.setAttribute("height", labelHeight + 8);
+
+    // The blue rounded outline belongs to the selected node only.
+    var isSelected = state.selected.has(node.id);
+    if (last.selected !== isSelected) {
+      if (isSelected) { entry.selection.removeAttribute("display"); }
+      else { entry.selection.setAttribute("display", "none"); }
+      last.selected = isSelected;
+    }
+    if (isSelected) {
+      // The outline never cuts the junction circle: on the circle side it
+      // stays inside the gap between the circle and the label.
+      var outlineLeft = pillLeft - 4;
+      var outlineRight = pillRight + 4;
+      if (info.hasChildren && info.level > 0) {
+        if (info.dir > 0) { outlineRight = Math.min(outlineRight, x - CIRCLE_R - 3); }
+        else { outlineLeft = Math.max(outlineLeft, x + CIRCLE_R + 3); }
+      }
+      entry.selection.setAttribute("x", outlineLeft);
+      entry.selection.setAttribute("y", labelTop - 9);
+      entry.selection.setAttribute("width", Math.max(1, outlineRight - outlineLeft));
+      entry.selection.setAttribute("height", labelHeight + 18);
+    }
+
+    // What hangs under the label: the badges, the image and the round button
+    // that adds a child.
+    var badgeParts = [];
+    if (node.type === "task") {
+      if (node.due_date) { badgeParts.push("📅 " + node.due_date); }
+      if (node.metric) { badgeParts.push("🎯 " + node.metric); }
+      if (node.frequency) { badgeParts.push("🔁 " + node.frequency); }
+    }
+    if (node.note) { badgeParts.push("💬"); }
+    if (node.attachment) { badgeParts.push("📎"); }
+    var badgeSignature = badgeParts.join("|");
+    if (last.badgeSignature !== badgeSignature) {
+      entry.badgeText.textContent = badgeParts.join("  ");
+      entry.badgeTitle.textContent = node.note || "";
+      last.badgeSignature = badgeSignature;
+    }
+    var centerX = labelLeft + labelWidth / 2;
+    var bottom = labelTop + labelHeight;
+    var stack = 0;
+    if (badgeParts.length) {
+      entry.badgeText.setAttribute("x", centerX);
+      entry.badgeText.setAttribute("y", bottom + 13);
+      entry.badges.removeAttribute("display");
+      stack = 18;
+    } else {
+      entry.badges.setAttribute("display", "none");
+    }
+
+    // The link badge opens the URL of the node.
+    if (node.url) {
+      entry.linkBadge.removeAttribute("display");
+      entry.linkGlyph.setAttribute("x", centerX);
+      entry.linkGlyph.setAttribute("y", bottom + 13);
+      if (entry.linkUrl !== node.url) {
+        entry.linkUrl = node.url;
+        entry.linkBadge.onclick = function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          window.open(node.url, "_blank", "noopener");
+        };
+      }
+    } else {
+      entry.linkBadge.setAttribute("display", "none");
+      entry.linkUrl = null;
+    }
+
+    // The image of the node.
+    if (node.image) {
+      entry.image.removeAttribute("display");
+      entry.image.setAttribute("x", centerX - 32);
+      entry.image.setAttribute("y", bottom + stack + 4);
+      if (entry.imageHref !== node.image) {
+        entry.image.setAttribute("href", node.image);
+        entry.imageHref = node.image;
+      }
+      stack += 44;
+    } else {
+      entry.image.setAttribute("display", "none");
+      entry.imageHref = null;
+    }
+
+    // The tick box of a task.
+    if (node.type === "task") {
+      entry.taskCheck.removeAttribute("display");
+      var checkX = info.dir > 0 ? labelLeft - 16 : (info.dir < 0 ? labelLeft + labelWidth + 16 : labelLeft - 16);
+      entry.taskCheck.setAttribute("transform", "translate(" + checkX + "," + (labelTop + labelHeight / 2) + ")");
+      var done = !!node.checked;
+      if (last.done !== done) {
+        entry.taskCheck.setAttribute("class", done ? "task-check done" : "task-check");
+        last.done = done;
+      }
+    } else {
+      entry.taskCheck.setAttribute("display", "none");
+    }
+
+    // The round button that adds a child hangs under everything else.
+    if (isSelected) {
+      entry.addChild.removeAttribute("display");
+      entry.addChild.setAttribute("transform", "translate(" + centerX + "," + (bottom + stack + 20) + ")");
+    } else {
+      entry.addChild.setAttribute("display", "none");
+    }
 
     // The junction circle only exists where a branch splits. The central
     // topic is plain text.
@@ -372,11 +601,18 @@
   function updateEdgeElement(path, childInfo, parentInfo, parentPos, childPos) {
     var dir = childInfo.dir || 1;
     // The connector leaves the parent at the edge of its circle (or of the
-    // central label when the parent is the root).
-    var exitX = (parentInfo.hasChildren && !parentInfo.isRoot)
-      ? parentPos.x + dir * (CIRCLE_R + 1.5)
-      : parentPos.x + dir * (parentInfo.width / 2 + 2);
-    var exitY = parentPos.y;
+    // central label when the parent is the root). Every child leaves at its
+    // own height, so the lines fan out instead of piling up on one point.
+    var limit = (parentInfo.hasChildren && !parentInfo.isRoot)
+      ? CIRCLE_R
+      : (parentInfo.height || 24) / 2;
+    var exitY = parentPos.y + clamp((childPos.y - parentPos.y) * 0.25, -limit, limit);
+    var exitX;
+    if (parentInfo.hasChildren && !parentInfo.isRoot) {
+      exitX = parentPos.x + dir * (CIRCLE_R + 1.5);
+    } else {
+      exitX = parentPos.x + dir * (parentInfo.width / 2 + 2);
+    }
     var d;
 
     if (childInfo.hasChildren) {
@@ -416,6 +652,7 @@
       updateEdgeForChild(node.parent_id);
     }
     childrenOf(id).forEach(function (childId) { updateEdgeForChild(childId); });
+    if (node && node.relation_to) { updateRelationFor(id); }
   }
 
   function refreshInfo() {
@@ -458,8 +695,37 @@
       updateEdgeElement(path, state.info.get(id), state.info.get(node.parent_id), parentPos, childPos);
     });
 
+    // The cross links between branches: a dashed curve from one node to the
+    // node it is related to.
+    state.relations.forEach(function (path, id) {
+      if (!state.nodes.has(id)) { path.remove(); state.relations.delete(id); }
+    });
+    state.nodes.forEach(function (node, id) {
+      if (!node.relation_to) { return; }
+      updateRelationFor(id);
+    });
+
     applyTransform();
     updateStatus();
+    updateNodeToolbar();
+  }
+
+  function updateRelationFor(id) {
+    var node = state.nodes.get(id);
+    if (!node || !node.relation_to) { return; }
+    var from = state.positions.get(id);
+    var to = state.positions.get(node.relation_to);
+    if (!from || !to) { return; }
+    var path = state.relations.get(id);
+    if (!path) {
+      path = svgEl("path", { "class": "relation" });
+      state.relations.set(id, path);
+      if (layerRelations) { layerRelations.appendChild(path); }
+    }
+    var d = curvePath(from.x, from.y, to.x, to.y);
+    if (path.getAttribute("d") !== d) { path.setAttribute("d", d); }
+    var color = node.color || NEUTRAL_EDGE;
+    if (path.getAttribute("stroke") !== color) { path.setAttribute("stroke", color); }
   }
 
   function applyTransform() {
@@ -467,6 +733,7 @@
       "transform",
       "translate(" + state.viewport.x + "," + state.viewport.y + ") scale(" + state.viewport.z + ")"
     );
+    updateNodeToolbar();
   }
 
   /* ------------------------------------------------------------------ */
@@ -494,6 +761,17 @@
       state.positions.set(parseInt(key, 10), positions[key]);
     });
     state.children = buildChildrenIndex();
+    // The map may say which node comes selected: the spec pre-selects one so
+    // the outline, the round button and the toolbar show up right away.
+    if (!state.preselected) {
+      state.preselected = true;
+      var pre = [];
+      state.nodes.forEach(function (node) { if (node.selected) { pre.push(node.id); } });
+      if (pre.length) {
+        state.selected = new Set(pre);
+        state.activeId = pre[pre.length - 1];
+      }
+    }
     syncDom();
   }
 
@@ -649,6 +927,20 @@
     var group = event.target.closest ? event.target.closest("g.node") : null;
     if (group) {
       var id = parseInt(group.getAttribute("data-id"), 10);
+      // The round button and the tick box answer for themselves: they must
+      // never start a drag.
+      if (event.target.closest(".add-child")) {
+        event.preventDefault();
+        event.stopPropagation();
+        addChildTo(id);
+        return;
+      }
+      if (event.target.closest(".task-check")) {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleTask(id);
+        return;
+      }
       // The double click is detected here and not through the dblclick
       // event: inside an SVG the mouse down and the mouse up land on
       // different elements, so the browser never synthesises the click.
@@ -665,6 +957,12 @@
       selectNode(id, event.shiftKey);
       beginDrag(event, id);
       return;
+    }
+    // The empty canvas clears the selection: the toolbar goes away with it.
+    if (state.selected.size) {
+      state.selected = new Set();
+      state.activeId = null;
+      syncDom();
     }
     pan = { x: event.clientX, y: event.clientY, vx: state.viewport.x, vy: state.viewport.y };
     svg.classList.add("panning");
@@ -740,18 +1038,12 @@
   function selectNode(id, additive) {
     if (additive) {
       if (state.selected.has(id)) { state.selected.delete(id); } else { state.selected.add(id); }
-    } else if (!state.selected.has(id)) {
+    } else {
       state.selected = new Set([id]);
     }
-    state.selected.forEach(function (selectedId) {
-      var entry = state.dom.get(selectedId);
-      if (!entry) { return; }
-      var node = state.nodes.get(selectedId);
-      var cls = "node" + (state.selected.has(selectedId) ? " selected" : "") +
-        (node && node.collapsed ? " collapsed" : "");
-      if (entry.last.cls !== cls) { entry.g.setAttribute("class", cls); entry.last.cls = cls; }
-    });
-    updateStatus();
+    // The floating toolbar belongs to the node that was touched last.
+    state.activeId = id;
+    syncDom();
   }
 
   function beginDrag(event, id) {
@@ -1076,6 +1368,450 @@
       return api("PATCH", "/api/nodes/" + id, { color: value });
     })).then(function () { return load(); }).catch(function (err) { setStatus(err.message); });
   }
+
+  /* ------------------------------------------------------------------ */
+  /* floating node toolbar: the nine actions of the specification        */
+  /* ------------------------------------------------------------------ */
+
+  function activeNode() {
+    if (state.activeId === null || state.activeId === undefined) { return null; }
+    return state.nodes.get(state.activeId) || null;
+  }
+
+  // Where the node is on the screen, in pixels of the canvas wrap.
+  function nodeScreenBox(id) {
+    var pos = state.positions.get(id);
+    var info = state.info.get(id);
+    if (!pos || !info) { return null; }
+    var svgRect = svg.getBoundingClientRect();
+    var wrapRect = canvasWrap.getBoundingClientRect();
+    var zoom = state.viewport.z;
+    return {
+      left: svgRect.left - wrapRect.left + state.viewport.x + pos.x * zoom,
+      top: svgRect.top - wrapRect.top + state.viewport.y + pos.y * zoom,
+      width: info.width * zoom,
+      height: info.lines * info.size * 1.35 * zoom
+    };
+  }
+
+  function updateNodeToolbar() {
+    if (!nodeToolbar) { return; }
+    var node = activeNode();
+    if (!node) {
+      nodeToolbar.hidden = true;
+      closePanel();
+      return;
+    }
+    var box = nodeScreenBox(node.id);
+    if (!box) { nodeToolbar.hidden = true; return; }
+    nodeToolbar.hidden = false;
+    var toolbarWidth = nodeToolbar.offsetWidth || 380;
+    var toolbarHeight = nodeToolbar.offsetHeight || 44;
+    var wrapRect = canvasWrap.getBoundingClientRect();
+    var left = box.left + box.width / 2 - toolbarWidth / 2;
+    var top = box.top - toolbarHeight - 12;
+    // Above the node, or below it when there is no room left.
+    if (top < 8) { top = box.top + box.height + 12; }
+    left = clamp(left, 8, Math.max(8, wrapRect.width - toolbarWidth - 8));
+    top = clamp(top, 8, Math.max(8, wrapRect.height - toolbarHeight - 8));
+    nodeToolbar.style.left = Math.round(left) + "px";
+    nodeToolbar.style.top = Math.round(top) + "px";
+    if (nodePanel && !nodePanel.hidden) { positionPanel(); }
+  }
+
+  function positionPanel() {
+    if (!nodePanel || nodePanel.hidden || !nodeToolbar) { return; }
+    var wrapRect = canvasWrap.getBoundingClientRect();
+    var toolbarRect = nodeToolbar.getBoundingClientRect();
+    var width = nodePanel.offsetWidth || 240;
+    var height = nodePanel.offsetHeight || 120;
+    var left = toolbarRect.left - wrapRect.left;
+    var top = toolbarRect.bottom - wrapRect.top + 8;
+    if (left + width > wrapRect.width - 8) { left = wrapRect.width - width - 8; }
+    if (top + height > wrapRect.height - 8) { top = toolbarRect.top - wrapRect.top - height - 8; }
+    nodePanel.style.left = Math.max(8, Math.round(left)) + "px";
+    nodePanel.style.top = Math.max(8, Math.round(top)) + "px";
+  }
+
+  function openPanel(build) {
+    if (!nodePanel) { return; }
+    while (nodePanel.firstChild) { nodePanel.removeChild(nodePanel.firstChild); }
+    build(nodePanel);
+    nodePanel.hidden = false;
+    positionPanel();
+  }
+
+  function closePanel() {
+    if (!nodePanel) { return; }
+    nodePanel.hidden = true;
+    while (nodePanel.firstChild) { nodePanel.removeChild(nodePanel.firstChild); }
+  }
+
+  function panelTitle(panel, text) {
+    var title = document.createElement("h4");
+    title.textContent = text;
+    panel.appendChild(title);
+    return title;
+  }
+
+  function panelNote(panel, text) {
+    var note = document.createElement("p");
+    note.className = "panel-note";
+    note.textContent = text;
+    panel.appendChild(note);
+    return note;
+  }
+
+  function panelRow(panel, labelText) {
+    var row = document.createElement("div");
+    row.className = "panel-row";
+    var label = document.createElement("label");
+    label.textContent = labelText;
+    row.appendChild(label);
+    panel.appendChild(row);
+    return row;
+  }
+
+  function patchNode(id, body) {
+    pushHistory();
+    return mutate("PATCH", "/api/nodes/" + id, body);
+  }
+
+  // 1. IA / Magia: the seam is there, the provider is not.
+  function actionAi() {
+    var node = activeNode();
+    if (!node) { return; }
+    setStatus("Consultando la IA…");
+    api("POST", "/api/maps/" + MAP_ID + "/ai/suggest", { node_id: node.id })
+      .then(function (payload) {
+        openPanel(function (panel) {
+          panelTitle(panel, "IA / Magia");
+          panelNote(panel, String((payload && payload.suggestion) || ""));
+        });
+      })
+      .catch(function (err) {
+        var message = err.message === "ai_not_configured"
+          ? "Esta instancia no tiene un proveedor de IA configurado. La acción queda lista para conectarse a uno."
+          : err.message;
+        setStatus(message);
+        openPanel(function (panel) {
+          panelTitle(panel, "IA / Magia");
+          panelNote(panel, message);
+        });
+      });
+  }
+
+  // 2. Formato / Estilo: the fill and the colour of the text.
+  function actionStyle() {
+    var node = activeNode();
+    if (!node) { return; }
+    openPanel(function (panel) {
+      panelTitle(panel, "Formato / Estilo");
+      var fillRow = panelRow(panel, "Relleno");
+      var fill = document.createElement("input");
+      fill.type = "color";
+      fill.value = node.color || "#ffffff";
+      fill.addEventListener("change", function () {
+        patchNode(node.id, { color: fill.value });
+        closePanel();
+      });
+      fillRow.appendChild(fill);
+      var textRow = panelRow(panel, "Texto");
+      var textColor = document.createElement("input");
+      textColor.type = "color";
+      textColor.value = node.text_color || "#1f2933";
+      textColor.addEventListener("change", function () {
+        patchNode(node.id, { text_color: textColor.value });
+        closePanel();
+      });
+      textRow.appendChild(textColor);
+      var swatches = document.createElement("div");
+      swatches.className = "swatches";
+      SWATCH_COLORS.forEach(function (color) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "swatch";
+        button.style.background = color;
+        button.title = color;
+        button.addEventListener("click", function () {
+          patchNode(node.id, { color: color });
+          closePanel();
+        });
+        swatches.appendChild(button);
+      });
+      panel.appendChild(swatches);
+    });
+  }
+
+  // 3. Texto / Tipografía.
+  function actionText() {
+    var node = activeNode();
+    if (!node) { return; }
+    var info = state.info.get(node.id);
+    openPanel(function (panel) {
+      panelTitle(panel, "Texto / Tipografía");
+      var sizeRow = panelRow(panel, "Tamaño");
+      var size = document.createElement("input");
+      size.type = "range";
+      size.min = "12";
+      size.max = "28";
+      size.step = "0.5";
+      size.value = String(node.font_size > 0 ? node.font_size : (info ? info.size : 15));
+      var sizeValue = document.createElement("span");
+      sizeValue.textContent = size.value;
+      size.addEventListener("input", function () { sizeValue.textContent = size.value; });
+      size.addEventListener("change", function () {
+        patchNode(node.id, { font_size: parseFloat(size.value) });
+        closePanel();
+      });
+      sizeRow.appendChild(size);
+      sizeRow.appendChild(sizeValue);
+      var weightRow = panelRow(panel, "Peso");
+      var weight = document.createElement("select");
+      ["400", "600", "700"].forEach(function (value) {
+        var option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        if (String(node.font_weight || "") === value) { option.selected = true; }
+        weight.appendChild(option);
+      });
+      weight.addEventListener("change", function () {
+        patchNode(node.id, { font_weight: parseInt(weight.value, 10) });
+        closePanel();
+      });
+      weightRow.appendChild(weight);
+    });
+  }
+
+  function askForUrl(label, current) {
+    var url = window.prompt(label, current || "https://");
+    if (url === null) { return null; }
+    return url.trim();
+  }
+
+  // 4. Imagen.
+  function actionImage() {
+    var node = activeNode();
+    if (!node) { return; }
+    var url = askForUrl("URL de la imagen", node.image);
+    if (url === null) { return; }
+    patchNode(node.id, { image: url });
+  }
+
+  // 5. Adjunto.
+  function actionAttach() {
+    var node = activeNode();
+    if (!node) { return; }
+    var url = askForUrl("URL del archivo adjunto", node.attachment);
+    if (url === null) { return; }
+    patchNode(node.id, { attachment: url });
+  }
+
+  // 6. Enlace.
+  function actionLink() {
+    var node = activeNode();
+    if (!node) { return; }
+    var url = askForUrl("Enlace", node.url);
+    if (url === null) { return; }
+    patchNode(node.id, { url: url });
+  }
+
+  // 7. Conector / Relación.
+  function actionRelation() {
+    var node = activeNode();
+    if (!node) { return; }
+    openPanel(function (panel) {
+      panelTitle(panel, "Conector / Relación");
+      var list = document.createElement("div");
+      list.className = "panel-list";
+      var options = [];
+      state.nodes.forEach(function (candidate) {
+        if (candidate.id !== node.id) { options.push(candidate); }
+      });
+      options.sort(function (a, b) {
+        return String(a.text).localeCompare(String(b.text));
+      });
+      options.forEach(function (candidate) {
+        var label = String(candidate.text).split("\n")[0].slice(0, 48);
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "panel-item";
+        button.textContent = label;
+        button.addEventListener("click", function () {
+          patchNode(node.id, { relation_to: candidate.id, relation_label: label });
+          closePanel();
+        });
+        list.appendChild(button);
+      });
+      if (!options.length) { panelNote(panel, "No hay otros nodos en el mapa."); }
+      panel.appendChild(list);
+    });
+  }
+
+  // 8. Comentario / Nota.
+  function actionComment() {
+    var node = activeNode();
+    if (!node) { return; }
+    var note = window.prompt("Comentario / Nota", node.note || "");
+    if (note === null) { return; }
+    patchNode(node.id, { note: note });
+  }
+
+  // 9. Más opciones.
+  function actionMore() {
+    var node = activeNode();
+    if (!node) { return; }
+    openPanel(function (panel) {
+      panelTitle(panel, "Más opciones");
+      var list = document.createElement("div");
+      list.className = "panel-list";
+      function item(label, handler) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "panel-item";
+        button.textContent = label;
+        button.addEventListener("click", function () {
+          closePanel();
+          handler();
+        });
+        list.appendChild(button);
+      }
+      if (node.type === "task") {
+        item(node.checked ? "Desmarcar como hecha" : "Marcar como hecha", function () {
+          patchNode(node.id, { checked: !node.checked });
+        });
+        item("Editar la tarea", function () { openTaskForm(node); });
+      } else {
+        item("Convertir en tarea", function () { openTaskForm(node); });
+      }
+      item("Duplicar", function () { duplicateNode(node); });
+      item(node.collapsed ? "Expandir" : "Contraer", function () { toggleCollapse(); });
+      item("Eliminar", function () { deleteSelected(); });
+      panel.appendChild(list);
+    });
+  }
+
+  // The task form: a due date, a measurable metric and a frequency.
+  function openTaskForm(node) {
+    openPanel(function (panel) {
+      panelTitle(panel, node.type === "task" ? "Editar la tarea" : "Convertir en tarea");
+      var dueRow = panelRow(panel, "Fecha límite");
+      var due = document.createElement("input");
+      due.type = "date";
+      due.value = node.due_date || "";
+      dueRow.appendChild(due);
+      var metricRow = panelRow(panel, "Métrica");
+      var metric = document.createElement("input");
+      metric.type = "text";
+      metric.value = node.metric || "";
+      metric.placeholder = "3 veces por semana";
+      metricRow.appendChild(metric);
+      var freqRow = panelRow(panel, "Frecuencia");
+      var freq = document.createElement("select");
+      [["", "Sin frecuencia"], ["daily", "Diaria"], ["weekly", "Semanal"],
+       ["monthly", "Mensual"], ["once", "Una vez"]].forEach(function (pair) {
+        var option = document.createElement("option");
+        option.value = pair[0];
+        option.textContent = pair[1];
+        if ((node.frequency || "") === pair[0]) { option.selected = true; }
+        freq.appendChild(option);
+      });
+      freqRow.appendChild(freq);
+      var save = document.createElement("button");
+      save.type = "button";
+      save.className = "tool wide";
+      save.textContent = "Guardar la tarea";
+      save.addEventListener("click", function () {
+        closePanel();
+        patchNode(node.id, {
+          type: "task",
+          due_date: due.value,
+          metric: metric.value.trim(),
+          frequency: freq.value
+        });
+      });
+      panel.appendChild(save);
+    });
+  }
+
+  function duplicateNode(node) {
+    pushHistory();
+    api("POST", "/api/maps/" + MAP_ID + "/nodes", {
+      parent_id: node.parent_id,
+      text: node.text,
+      color: node.color,
+      edge_color: node.edge_color,
+      type: node.type,
+      note: node.note,
+      url: node.url,
+      metric: node.metric,
+      due_date: node.due_date,
+      frequency: node.frequency
+    }).then(function (payload) { applyServerState(payload); })
+      .catch(function (err) { setStatus(err.message); load(); });
+  }
+
+  function toggleTask(id) {
+    var node = state.nodes.get(id);
+    if (!node) { return; }
+    patchNode(id, { checked: !node.checked });
+  }
+
+  function addChildTo(id) {
+    var parent = state.nodes.get(id);
+    if (!parent) { return; }
+    pushHistory();
+    var tempId = optimisticAdd(parent.id, "New idea");
+    api("POST", "/api/maps/" + MAP_ID + "/nodes", { parent_id: parent.id, text: "New idea" })
+      .then(function (payload) {
+        var newId = payload && payload.node ? payload.node.id : tempId;
+        if (payload && payload.node) { promoteTemp(tempId, payload.node); }
+        applyServerState(payload);
+        state.selected = new Set([newId]);
+        state.activeId = newId;
+        syncDom();
+        updateNodeToolbar();
+      })
+      .catch(function (err) {
+        setStatus(err.message);
+        removeLocal(tempId);
+        load();
+      });
+  }
+
+  var NODE_ACTIONS = {
+    ai: actionAi,
+    style: actionStyle,
+    text: actionText,
+    image: actionImage,
+    attach: actionAttach,
+    link: actionLink,
+    relation: actionRelation,
+    comment: actionComment,
+    more: actionMore
+  };
+
+  if (nodeToolbar) {
+    nodeToolbar.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest("button[data-action]") : null;
+      if (!button) { return; }
+      event.preventDefault();
+      event.stopPropagation();
+      var action = NODE_ACTIONS[button.getAttribute("data-action")];
+      if (action) { action(); }
+    });
+  }
+
+  document.addEventListener("pointerdown", function (event) {
+    if (!nodePanel || nodePanel.hidden) { return; }
+    if (nodePanel.contains(event.target)) { return; }
+    if (nodeToolbar && nodeToolbar.contains(event.target)) { return; }
+    closePanel();
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* history                                                             */
+  /* ------------------------------------------------------------------ */
 
   function undo() {
     if (!state.undo.length) { return; }

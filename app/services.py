@@ -457,7 +457,7 @@ def tree_from_nodes(mind_map: MindMap) -> dict:
         bucket.sort(key=lambda n: (n.sort_order, n.id))
 
     def build(node: Node) -> dict:
-        return {
+        data = {
             "text": node.text,
             "color": node.color,
             "text_color": node.text_color,
@@ -468,6 +468,10 @@ def tree_from_nodes(mind_map: MindMap) -> dict:
             "sort_order": node.sort_order,
             "children": [build(child) for child in by_parent.get(node.id, [])],
         }
+        # The task metadata is part of the tree: it must survive an export.
+        for field in METADATA_FIELDS:
+            data[field] = getattr(node, field)
+        return data
 
     roots = by_parent.get(None, [])
     return {
@@ -704,6 +708,9 @@ def _build_node_tree(mind_map: MindMap, data: dict, parent: Node | None) -> Node
         pos_y=float(data.get("pos_y") or 0.0),
         sort_order=int(data.get("sort_order") or 0),
     )
+    # The task metadata travels with the tree: an undo must not wipe the due
+    # date, the metric or the note of a node.
+    _apply_metadata(node, data)
     node.parent = parent
     mind_map.nodes.append(node)
     for index, child in enumerate(data.get("children", []) or []):

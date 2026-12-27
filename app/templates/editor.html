@@ -9,9 +9,22 @@
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
       <g id="viewport">
         <g id="layer-edges"></g>
+        <g id="layer-relations"></g>
         <g id="layer-nodes"></g>
       </g>
     </svg>
+    <div class="node-toolbar" id="node-toolbar" role="toolbar" aria-label="Acciones del nodo" hidden>
+      <button type="button" class="tool" data-action="ai" title="IA / Magia" aria-label="IA / Magia">✨</button>
+      <button type="button" class="tool" data-action="style" title="Formato / Estilo" aria-label="Formato / Estilo">🖌️</button>
+      <button type="button" class="tool" data-action="text" title="Texto / Tipografía" aria-label="Texto / Tipografía">🅰️</button>
+      <button type="button" class="tool" data-action="image" title="Imagen" aria-label="Imagen">🖼️</button>
+      <button type="button" class="tool" data-action="attach" title="Adjunto" aria-label="Adjunto">📎</button>
+      <button type="button" class="tool" data-action="link" title="Enlace" aria-label="Enlace">🔗</button>
+      <button type="button" class="tool" data-action="relation" title="Conector / Relación" aria-label="Conector / Relación">🔀</button>
+      <button type="button" class="tool" data-action="comment" title="Comentario / Nota" aria-label="Comentario / Nota">💬</button>
+      <button type="button" class="tool" data-action="more" title="Más opciones" aria-label="Más opciones">⋯</button>
+    </div>
+    <div class="node-panel" id="node-panel" hidden></div>
     <input id="node-editor" class="node-editor" type="text" hidden>
     <div class="statusbar" id="status"></div>
   </div>

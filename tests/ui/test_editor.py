@@ -7,6 +7,7 @@ and the round trip from the browser to the database.
 from __future__ import annotations
 
 import json
+import pathlib
 import urllib.request
 
 from tests.ui.conftest import api, node_boxes, overlaps
@@ -27,8 +28,9 @@ def test_the_editor_draws_the_tree(editor):
 
 def test_a_junction_circle_marks_every_split(editor):
     # Only a node that actually splits carries a circle: the central topic
-    # and every leaf stay without one.
-    circles = editor.locator("#layer-nodes > g.node circle:not([display])")
+    # and every leaf stay without one. The circle has to be a direct child of
+    # the node: the round button and the tick box carry circles of their own.
+    circles = editor.locator("#layer-nodes > g.node > circle:not([display])")
     assert circles.count() == 1
 
     with_circle = editor.evaluate(
@@ -249,3 +251,313 @@ def test_the_map_index_lists_the_map(editor, live_server, simple_map):
     editor.goto(live_server + "/")
     editor.wait_for_selector(".map-list")
     assert "UI map" in editor.locator(".map-list").inner_text()
+
+
+# --------------------------------------------------------------------------- #
+# The floating toolbar of the active node
+# --------------------------------------------------------------------------- #
+def test_the_nine_actions_of_the_toolbar_keep_the_order_of_the_spec(editor):
+    actions = editor.evaluate(
+        """() => Array.from(document.querySelectorAll('#node-toolbar button[data-action]'))
+             .map((b) => b.getAttribute('data-action'))"""
+    )
+    assert actions == [
+        "ai", "style", "text", "image", "attach",
+        "link", "relation", "comment", "more",
+    ]
+
+
+def test_the_toolbar_appears_over_the_selected_node_and_hides_again(editor):
+    assert editor.locator("#node-toolbar").is_hidden()
+
+    node = editor.locator("#layer-nodes > g.node", has_text="Branch A").first
+    node.click()
+    editor.wait_for_timeout(300)
+
+    toolbar = editor.locator("#node-toolbar")
+    assert toolbar.is_visible()
+
+    # The toolbar sits over the node, not far away in a corner.
+    node_box = node.bounding_box()
+    bar_box = toolbar.bounding_box()
+    node_centre = node_box["x"] + node_box["width"] / 2
+    bar_centre = bar_box["x"] + bar_box["width"] / 2
+    assert abs(node_centre - bar_centre) < 120
+
+    # Clicking the empty canvas clears the selection and the toolbar with it.
+    editor.evaluate(
+        """() => document.getElementById('canvas').dispatchEvent(
+             new PointerEvent('pointerdown', {bubbles: true, clientX: 5, clientY: 5, pointerId: 99}))"""
+    )
+    editor.wait_for_timeout(300)
+    assert editor.locator("#node-toolbar").is_hidden()
+
+
+def test_the_selected_node_shows_a_blue_rounded_outline(editor):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    outlines = editor.evaluate(
+        """() => Array.from(document.querySelectorAll('#layer-nodes > g.node > rect.selection'))
+             .map((r) => {
+               const style = getComputedStyle(r);
+               return {
+                 hidden: r.hasAttribute('display'),
+                 stroke: style.stroke,
+                 fill: style.fill,
+                 rx: parseFloat(r.getAttribute('rx')),
+               };
+             })"""
+    )
+    visible = [o for o in outlines if not o["hidden"]]
+    assert len(visible) == 1
+    # The blue of the accent, and nothing painted inside the outline.
+    assert visible[0]["stroke"] == "rgb(37, 99, 235)"
+    assert visible[0]["fill"] == "none"
+    assert visible[0]["rx"] > 0
+
+
+def test_the_round_button_under_the_node_adds_a_child(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    before = editor.locator("#layer-nodes > g.node").count()
+    editor.locator("#layer-nodes > g.node > g.add-child:not([display]) circle").first.click()
+    editor.wait_for_timeout(800)
+
+    assert editor.locator("#layer-nodes > g.node").count() == before + 1
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    assert status == 200
+    nodes = {node["text"]: node for node in payload["nodes"]}
+    # The child keeps the colour of its branch.
+    assert nodes["New idea"]["color"] == nodes["Branch A"]["color"]
+
+
+def test_the_ai_action_says_that_no_provider_is_configured(editor):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    editor.click("#node-toolbar button[data-action='ai']")
+    editor.wait_for_selector("#node-panel:not([hidden])")
+    editor.wait_for_timeout(300)
+
+    text = editor.locator("#node-panel").inner_text()
+    assert "IA" in text
+    assert "proveedor de IA" in text
+
+
+# --------------------------------------------------------------------------- #
+# Tasks
+# --------------------------------------------------------------------------- #
+def test_a_node_becomes_a_task_with_a_due_date_and_a_metric(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Leaf").first.click()
+    editor.wait_for_timeout(300)
+
+    editor.click("#node-toolbar button[data-action='more']")
+    editor.wait_for_selector("#node-panel:not([hidden])")
+    editor.click("#node-panel .panel-item:has-text('Convertir en tarea')")
+    editor.wait_for_selector("#node-panel input[type='date']")
+
+    editor.fill("#node-panel input[type='date']", "2026-03-01")
+    editor.fill("#node-panel input[type='text']", "3 veces por semana")
+    editor.select_option("#node-panel select", "daily")
+    editor.click("#node-panel button:has-text('Guardar')")
+    editor.wait_for_timeout(800)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    assert status == 200
+    leaf = [node for node in payload["nodes"] if node["text"] == "Leaf"][0]
+    assert leaf["type"] == "task"
+    assert leaf["due_date"] == "2026-03-01"
+    assert leaf["metric"] == "3 veces por semana"
+    assert leaf["frequency"] == "daily"
+
+    # The tick box and the badges are on the canvas.
+    assert editor.locator("#layer-nodes > g.node > g.task-check:not([display])").count() == 1
+
+
+def test_a_task_can_be_ticked_off_and_the_state_survives_a_reload(editor, live_server, simple_map):
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [node for node in payload["nodes"] if node["text"] == "Leaf"][0]
+    api(live_server, "PATCH", "/api/nodes/%d" % leaf["id"], {"type": "task"})
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    editor.locator("#layer-nodes > g.node", has_text="Leaf").first.click()
+    editor.wait_for_timeout(300)
+
+    editor.locator("#layer-nodes > g.node > g.task-check:not([display])").first.click()
+    editor.wait_for_timeout(800)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [node for node in payload["nodes"] if node["text"] == "Leaf"][0]
+    assert leaf["checked"] is True
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    checked = editor.evaluate(
+        """() => Array.from(window.mindmap.state.nodes.values())
+             .filter((n) => n.text === 'Leaf').map((n) => n.checked)"""
+    )
+    assert checked == [True]
+
+
+def test_a_note_is_stored_and_shows_up_as_a_badge(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Branch B").first.click()
+    editor.wait_for_timeout(300)
+
+    editor.on("dialog", lambda dialog: dialog.accept("Revisar el presupuesto"))
+    editor.click("#node-toolbar button[data-action='comment']")
+    editor.wait_for_timeout(800)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    branch = [node for node in payload["nodes"] if node["text"] == "Branch B"][0]
+    assert branch["note"] == "Revisar el presupuesto"
+
+    assert editor.locator("#layer-nodes > g.node > g.badges:not([display])").count() == 1
+
+
+def test_a_relation_draws_a_dashed_curve_to_the_other_node(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    editor.click("#node-toolbar button[data-action='relation']")
+    editor.wait_for_selector("#node-panel .panel-item")
+    editor.locator("#node-panel .panel-item", has_text="Branch B").first.click()
+    editor.wait_for_timeout(800)
+
+    assert editor.locator("#layer-relations path.relation").count() == 1
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    branch = [node for node in payload["nodes"] if node["text"] == "Branch A"][0]
+    other = [node for node in payload["nodes"] if node["text"] == "Branch B"][0]
+    assert branch["relation_to"] == other["id"]
+
+
+# --------------------------------------------------------------------------- #
+# The Mi Vida map of the specification
+# --------------------------------------------------------------------------- #
+def test_the_mi_vida_map_opens_with_fisica_selected(editor, live_server):
+    spec = json.loads(
+        (pathlib.Path(__file__).resolve().parents[2] / "app" / "data" / "mi-vida.json").read_text()
+    )
+    status, payload = api(live_server, "POST", "/api/maps/import-spec", spec)
+    assert status == 201
+    map_id = payload["map"]["id"]
+
+    editor.goto("%s/maps/%d" % (live_server, map_id))
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    editor.wait_for_timeout(600)
+
+    selected = editor.evaluate(
+        """() => Array.from(window.mindmap.state.nodes.values())
+             .filter((n) => n.selected).map((n) => n.text)"""
+    )
+    assert selected == ["Fisica"]
+    assert editor.locator("#node-toolbar").is_visible()
+
+    # The seven branches keep their colour.
+    colours = editor.evaluate(
+        """() => Array.from(document.querySelectorAll('#layer-edges path.edge'))
+             .map((p) => p.getAttribute('stroke'))"""
+    )
+    assert len(set(colours)) == 7
+
+
+def test_an_undo_does_not_wipe_the_task_metadata(editor, live_server, simple_map):
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [node for node in payload["nodes"] if node["text"] == "Leaf"][0]
+    api(live_server, "PATCH", "/api/nodes/%d" % leaf["id"],
+        {"type": "task", "due_date": "2026-03-01", "metric": "3 veces", "frequency": "daily"})
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+
+    # An unrelated change: a node is dragged.
+    node = editor.locator("#layer-nodes > g.node", has_text="Branch B").first
+    box = node.bounding_box()
+    editor.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    editor.mouse.down()
+    editor.mouse.move(box["x"] + box["width"] / 2 + 60, box["y"] + box["height"] / 2 + 20, steps=6)
+    editor.mouse.up()
+    editor.wait_for_timeout(700)
+
+    # And now the drag is undone: the task data is still there.
+    editor.click("#btn-undo")
+    editor.wait_for_timeout(900)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [node for node in payload["nodes"] if node["text"] == "Leaf"][0]
+    assert leaf["type"] == "task"
+    assert leaf["due_date"] == "2026-03-01"
+    assert leaf["metric"] == "3 veces"
+    assert leaf["frequency"] == "daily"
+
+
+# --------------------------------------------------------------------------- #
+# The connectors must never cross a label
+# --------------------------------------------------------------------------- #
+def test_no_connector_crosses_the_text_of_another_node(editor):
+    # The bug of the report: the lines went through the words and the whole
+    # map looked crossed out. The opaque pill behind every label is what
+    # keeps the lines out of the text.
+    crossings = editor.evaluate(
+        """() => {
+          const labels = Array.from(document.querySelectorAll('#layer-nodes > g.node')).map((g) => {
+            const box = g.querySelector('text').getBoundingClientRect();
+            return { id: g.getAttribute('data-id'), x: box.x, y: box.y, w: box.width, h: box.height };
+          });
+          const found = [];
+          Array.from(document.querySelectorAll('#layer-edges path.edge')).forEach((edge) => {
+            const length = edge.getTotalLength();
+            for (let step = 0; step <= 60; step++) {
+              const point = edge.getPointAtLength((length * step) / 60);
+              const screen = point.matrixTransform(edge.getScreenCTM());
+              labels.forEach((label) => {
+                if (label.w === 0 || label.h === 0) { return; }
+                const inside =
+                  screen.x > label.x + 3 && screen.x < label.x + label.w - 3 &&
+                  screen.y > label.y + 3 && screen.y < label.y + label.h - 3;
+                if (inside) { found.push(label.id); }
+              });
+            }
+          });
+          return Array.from(new Set(found));
+        }"""
+    )
+    assert crossings == []
+
+
+def test_every_label_sits_on_an_opaque_pill(editor):
+    # The pill takes the colour of the canvas: invisible on a clean canvas,
+    # but it hides the lines that pass under the text.
+    pills = editor.evaluate(
+        """() => Array.from(document.querySelectorAll('#layer-nodes > g.node > rect.label-bg'))
+             .map((r) => getComputedStyle(r).fill)"""
+    )
+    assert pills
+    canvas = editor.evaluate(
+        "() => getComputedStyle(document.getElementById('canvas-wrap')).backgroundColor"
+    )
+    assert all(pill == canvas for pill in pills)
+
+
+def test_a_label_and_its_junction_circle_do_not_overlap(editor):
+    # The circle marks the split of a branch: the text starts after it.
+    overlaps = editor.evaluate(
+        """() => {
+          const found = [];
+          Array.from(document.querySelectorAll('#layer-nodes > g.node')).forEach((g) => {
+            const circle = g.querySelector('circle');
+            if (circle.hasAttribute('display')) { return; }
+            const text = g.querySelector('text').getBoundingClientRect();
+            const dot = circle.getBoundingClientRect();
+            const hit = !(dot.right < text.left || dot.left > text.right ||
+                          dot.bottom < text.top || dot.top > text.bottom);
+            if (hit) { found.push(g.getAttribute('data-id')); }
+          });
+          return found;
+        }"""
+    )
+    assert overlaps == []

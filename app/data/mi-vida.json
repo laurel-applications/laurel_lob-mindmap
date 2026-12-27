@@ -101,10 +101,10 @@
           "label": "Mental",
           "junction": true,
           "children": [
-            {
-              "label": "Terapia, conocerme,\nNo seincible a los demas, pero si\nalo mio\nPedi cierto conexion humana,\nSoy muy desconfiado",
-              "multiline": true
-            }
+            { "label": "Terapia, conocerme" },
+            { "label": "No seincible a los demas, pero si alo mio" },
+            { "label": "Pedi cierto conexion humana" },
+            { "label": "Soy muy desconfiado" }
           ]
         }
       ]

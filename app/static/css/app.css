@@ -189,6 +189,29 @@ button.primary:hover { filter: brightness(1.07); }
   pointer-events: none;
 }
 
+/* The opaque pill behind every label. It is the colour of the canvas, so it
+   is invisible on a clean background, but it hides the connectors that pass
+   under the text: no more lines through the words. */
+.node .label-bg {
+  fill: var(--canvas);
+  pointer-events: none;
+}
+
+[data-theme="dark"] .node .label-bg {
+  fill: var(--canvas);
+}
+
+/* The grab area stays invisible in every theme. */
+[data-theme="dark"] .node .hit {
+  fill: transparent;
+  stroke: none;
+}
+
+/* The pill takes the colour of the canvas: it must not draw a frame. */
+[data-theme="dark"] .node .label-bg {
+  stroke: none;
+}
+
 .node .hit {
   fill: transparent;
   pointer-events: all;
@@ -380,4 +403,194 @@ button.primary:hover { filter: brightness(1.07); }
   .toolbar, .statusbar, .topbar { display: none !important; }
   .editor { height: auto; }
   .canvas-wrap { order: 1; }
+}
+
+/* ---------- the floating toolbar of the active node ---------- */
+.node-toolbar {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px var(--shadow);
+}
+
+.node-toolbar[hidden] { display: none; }
+
+.node-toolbar .tool {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- the contextual panel of the active node ---------- */
+.node-panel {
+  position: absolute;
+  z-index: 6;
+  min-width: 230px;
+  max-width: 320px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 13px;
+}
+
+.node-panel[hidden] { display: none; }
+
+.node-panel h4 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.node-panel .panel-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.node-panel .panel-row label {
+  width: 84px;
+  flex: none;
+  color: var(--muted);
+}
+
+.node-panel input[type="text"],
+.node-panel input[type="date"],
+.node-panel select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.node-panel input[type="range"] { flex: 1; min-width: 0; }
+
+.node-panel .panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.node-panel .panel-item {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.node-panel .panel-item:hover { background: var(--surface-2); }
+
+.node-panel .panel-note {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ---------- the blue rounded outline of the selected node ---------- */
+.node .selection {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .node .selection {
+  fill: none;
+  stroke: var(--accent);
+}
+
+/* ---------- the round button that adds a child ---------- */
+.node .add-child { cursor: pointer; }
+
+.node .add-child circle {
+  fill: #2563eb;
+  stroke: #ffffff;
+  pointer-events: all;
+}
+
+[data-theme="dark"] .node .add-child circle {
+  fill: var(--accent);
+  stroke: var(--canvas);
+}
+
+.node .add-child text {
+  fill: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+/* ---------- the tick box of a task ---------- */
+.node .task-check { cursor: pointer; }
+
+.node .task-check circle {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  pointer-events: all;
+}
+
+.node .task-check.done circle {
+  fill: #22c55e;
+  stroke: #22c55e;
+}
+
+.node .task-check path {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* ---------- badges, link and image of a node ---------- */
+.node .node-badge {
+  font-size: 11px;
+  fill: var(--muted);
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
+.node .link-badge { cursor: pointer; }
+
+.node .link-badge .node-badge { pointer-events: all; }
+
+.node .node-image { pointer-events: none; }
+
+/* ---------- the dashed curve of a relation ---------- */
+.relation {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 7 5;
+  opacity: 0.7;
 }

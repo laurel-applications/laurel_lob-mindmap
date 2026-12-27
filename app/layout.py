@@ -21,7 +21,7 @@ from collections import defaultdict
 NODE_WIDTH = 180.0
 NODE_HEIGHT = 56.0
 H_GAP = 90.0
-V_GAP = 20.0
+V_GAP = 30.0
 
 LEFT = -1
 RIGHT = 1

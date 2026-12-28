@@ -68,6 +68,51 @@ def delete_map(map_id: int):
     return jsonify({"deleted": True})
 
 
+@bp.post("/maps/<int:map_id>/duplicate")
+def duplicate_map(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    duplicate = services.duplicate_map(mind_map)
+    return jsonify(services.serialize_map(duplicate)), 201
+
+
+@bp.get("/maps/<int:map_id>/comments")
+def list_comments(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    return jsonify({"comments": [c.to_dict() for c in services.list_comments(mind_map)]})
+
+
+@bp.post("/maps/<int:map_id>/comments")
+def create_comment(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    try:
+        comment = services.add_comment(mind_map, _payload())
+    except ServiceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    payload = services.serialize_map(mind_map)
+    payload["comment"] = comment.to_dict()
+    return jsonify(payload), 201
+
+
+@bp.delete("/maps/<int:map_id>/comments/<int:comment_id>")
+def delete_comment(map_id: int, comment_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return _not_found("map")
+    comment = services.get_comment(comment_id)
+    if comment is None or comment.map_id != mind_map.id:
+        return _not_found("comment")
+    services.delete_comment(comment)
+    payload = services.serialize_map(mind_map)
+    payload["deleted"] = comment_id
+    return jsonify(payload)
+
+
 @bp.post("/maps/<int:map_id>/nodes")
 def create_node(map_id: int):
     mind_map = services.get_map(map_id)

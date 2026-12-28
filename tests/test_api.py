@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 
 def _root_id(client, map_id):
     payload = client.get(f"/api/maps/{map_id}").get_json()
@@ -69,6 +71,23 @@ def test_delete_map(client, sample_map):
 
 def test_delete_unknown_map_returns_404(client):
     assert client.delete("/api/maps/4242").status_code == 404
+
+
+def test_duplicate_map_returns_the_new_map(client, sample_map):
+    response = client.post(f"/api/maps/{sample_map.id}/duplicate")
+
+    assert response.status_code == 201
+    payload = response.get_json()
+    assert payload["map"]["id"] != sample_map.id
+    assert payload["map"]["title"] == "Test map (copy)"
+    assert len(payload["nodes"]) == 3
+
+
+def test_duplicate_unknown_map_returns_404(client):
+    response = client.post("/api/maps/4242/duplicate")
+
+    assert response.status_code == 404
+    assert "error" in response.get_json()
 
 
 def test_relayout(client, sample_map):
@@ -492,3 +511,141 @@ def test_replacing_the_tree_keeps_the_task_metadata(client, sample_map):
     assert node["checked"] is True
     assert node["note"] == "revisar"
     assert node["selected"] is True
+
+
+# --------------------------------------------------------------------------- #
+# The export carries the placement, and the import gives it back
+# --------------------------------------------------------------------------- #
+PLACEMENT = {"pos_x": -260.0, "pos_y": 48.0, "pinned": True, "side": -1, "y_offset": -33.5}
+
+
+def _placed_child(client, map_id):
+    """Add a child with a full placement detail and return its id."""
+    root_id = _root_id(client, map_id)
+    child_id = client.post(
+        f"/api/maps/{map_id}/nodes",
+        json={"parent_id": root_id, "text": "Placed child"},
+    ).get_json()["node"]["id"]
+    client.patch(f"/api/nodes/{child_id}", json=PLACEMENT)
+    return child_id
+
+
+def _child_named(nodes, text):
+    return [node for node in nodes if node["text"] == text][0]
+
+
+def test_the_json_export_carries_the_placement_of_every_node(client, sample_map):
+    _placed_child(client, sample_map.id)
+
+    payload = client.get(f"/api/maps/{sample_map.id}/export.json").get_json()
+
+    child = _child_named(payload["root"]["children"], "Placed child")
+    assert child["pos_x"] == -260.0
+    assert child["pos_y"] == 48.0
+    assert child["pinned"] is True
+    assert child["side"] == -1
+    assert child["y_offset"] == -33.5
+
+
+def test_the_json_round_trip_keeps_the_placement_of_every_node(client, sample_map):
+    _placed_child(client, sample_map.id)
+    exported = client.get(f"/api/maps/{sample_map.id}/export.json").get_json()
+
+    response = client.post("/api/maps/import", json=exported)
+
+    assert response.status_code == 201
+    nodes = response.get_json()["nodes"]
+    child = _child_named(nodes, "Placed child")
+    assert (child["pos_x"], child["pos_y"]) == (-260.0, 48.0)
+    assert child["pinned"] is True
+    assert child["side"] == -1
+    assert child["y_offset"] == -33.5
+
+
+def test_the_opml_export_carries_the_placement_of_every_node(client, sample_map):
+    _placed_child(client, sample_map.id)
+
+    xml = client.get(f"/api/maps/{sample_map.id}/export.opml").data.decode()
+
+    assert "_posX=" in xml
+    assert "_posY=" in xml
+    assert "_pinned=" in xml
+    assert "_side=" in xml
+    assert "_yOffset=" in xml
+    assert '_side="-1"' in xml
+    assert '_yOffset="-33.5"' in xml
+
+
+def test_the_opml_round_trip_keeps_the_placement_of_every_node(client, sample_map):
+    _placed_child(client, sample_map.id)
+    xml = client.get(f"/api/maps/{sample_map.id}/export.opml").data.decode()
+
+    response = client.post("/api/maps/import", json={"opml": xml})
+
+    assert response.status_code == 201
+    nodes = response.get_json()["nodes"]
+    child = _child_named(nodes, "Placed child")
+    assert (child["pos_x"], child["pos_y"]) == (-260.0, 48.0)
+    assert child["pinned"] is True
+    assert child["side"] == -1
+    assert child["y_offset"] == -33.5
+
+
+# --------------------------------------------------------------------------- #
+# A new node only touches itself
+# --------------------------------------------------------------------------- #
+def test_adding_a_node_leaves_the_other_nodes_where_they_were(client, sample_map):
+    before = client.get(f"/api/maps/{sample_map.id}").get_json()
+    root_id = _root_id(client, sample_map.id)
+    stored_before = {node["id"]: node for node in before["nodes"]}
+
+    response = client.post(
+        f"/api/maps/{sample_map.id}/nodes", json={"parent_id": root_id, "text": "New"}
+    )
+
+    assert response.status_code == 201
+    payload = response.get_json()
+    new_id = payload["node"]["id"]
+    for node in payload["nodes"]:
+        if node["id"] == new_id:
+            continue
+        assert node["pos_x"] == stored_before[node["id"]]["pos_x"]
+        assert node["pos_y"] == stored_before[node["id"]]["pos_y"]
+        assert node["pinned"] == stored_before[node["id"]]["pinned"]
+
+
+def test_adding_a_node_does_not_change_the_positions_of_the_other_nodes(
+    client, sample_map
+):
+    before = client.get(f"/api/maps/{sample_map.id}").get_json()
+    root_id = _root_id(client, sample_map.id)
+
+    payload = client.post(
+        f"/api/maps/{sample_map.id}/nodes", json={"parent_id": root_id, "text": "New"}
+    ).get_json()
+
+    new_id = str(payload["node"]["id"])
+    after = {
+        key: value for key, value in payload["positions"].items() if key != new_id
+    }
+    assert after == before["positions"]
+
+
+def test_a_new_node_lands_next_to_its_parent_on_the_side_of_its_branch(
+    client, sample_map
+):
+    nodes = client.get(f"/api/maps/{sample_map.id}").get_json()["nodes"]
+    root_id = [n["id"] for n in nodes if n["parent_id"] is None][0]
+    child_id = [n["id"] for n in nodes if n["parent_id"] == root_id][0]
+    # The branch is dragged to the left of the central topic.
+    client.patch(f"/api/nodes/{child_id}", json={"pos_x": -300.0, "pos_y": 0.0})
+
+    payload = client.post(
+        f"/api/maps/{sample_map.id}/nodes", json={"parent_id": child_id, "text": "Left"}
+    ).get_json()
+
+    node = payload["node"]
+    assert node["pos_x"] == pytest.approx(-600.0)
+    # The branch already has a child, so the new one lands under it.
+    assert node["pos_y"] == pytest.approx(88.0)
+    assert node["pinned"] is True

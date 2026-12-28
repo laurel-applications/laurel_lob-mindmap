@@ -69,7 +69,18 @@ a:hover { text-decoration: underline; }
 .map-name {
   font-weight: 500;
   color: var(--muted);
+  padding: 6px 10px;
+  margin: -6px 0;
+  border-radius: 8px;
+  cursor: pointer;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
 }
+.map-name:hover { background: var(--surface-2); color: var(--text); }
+.map-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- pages ---------- */
 .page {
@@ -96,30 +107,97 @@ a:hover { text-decoration: underline; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
 .map-list li:last-child { border-bottom: none; }
-.map-list a { display: flex; flex-direction: column; }
-.map-title { font-weight: 500; color: var(--text); }
+.map-list a { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.map-title { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
 .map-meta { color: var(--muted); font-size: 12px; }
+
+.map-actions { display: flex; align-items: center; gap: 4px; flex: none; flex-wrap: wrap; }
+.map-actions .inline-form { display: inline-flex; }
+.map-status { flex-basis: 100%; font-size: 12px; color: var(--danger); }
+.map-status:empty { display: none; }
 
 .inline-form { margin: 0; }
 
 .link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: none;
   border: none;
+  border-radius: 7px;
   color: var(--accent);
   cursor: pointer;
   font-size: 13px;
   padding: 4px 6px;
+  transition: background-color 120ms ease;
 }
+.link-button:hover { background: var(--surface-2); }
+.link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.link-button[disabled] { opacity: 0.5; cursor: default; }
 .link-button.danger { color: var(--danger); }
+
+/* The actions of a row are icon-only: a small square with the icon centred.
+   The accessible name of the action lives in the aria-label of the button. */
+.map-actions .link-button {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 15px;
+}
+.map-actions .link-button:hover { background: var(--surface-2); }
+.map-actions .link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.map-actions .link-button[disabled] { opacity: 0.5; cursor: default; background: none; }
+
+/* The icon of a button is decoration: the label carries the meaning. */
+.link-button .icon,
+button.primary .icon {
+  font-size: 1em;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* ---------- import map ---------- */
+.import-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.import-form input[type="file"] {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.import-form input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.import-form button.primary { min-height: 38px; }
+.import-form[aria-busy="true"] { opacity: 0.7; }
+.form-status { margin: 10px 0 0; min-height: 18px; font-size: 13px; color: var(--muted); }
+.form-status.error { color: var(--danger); }
 
 .new-map-form { display: flex; gap: 10px; }
 .new-map-form input[type="text"] {
   flex: 1;
+  /* The input may shrink: on a narrow viewport the button keeps its room. */
+  min-width: 0;
   padding: 9px 12px;
   background: var(--bg);
   color: var(--text);
@@ -130,6 +208,9 @@ a:hover { text-decoration: underline; }
 
 button.primary,
 .button-link.primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: var(--accent);
   color: #fff;
   border: none;
@@ -143,6 +224,7 @@ button.primary:hover { filter: brightness(1.07); }
 /* ---------- editor ---------- */
 .editor {
   display: flex;
+  position: relative; /* the comments drawer overlays it on narrow screens */
   height: calc(100vh - 52px);
 }
 
@@ -234,6 +316,21 @@ button.primary:hover { filter: brightness(1.07); }
 
 .node.selected text {
   font-weight: 600;
+}
+
+/* A struck node recedes: the line-through stays, but the label dims. The
+   pill behind the words and the selection outline are untouched, so the
+   connectors never show through and the selection stays loud. */
+.node.checked text {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  opacity: 0.62;
+}
+
+/* The round button that adds a child is still in use on a struck node: it
+   keeps its full contrast. */
+.node.checked .add-child text {
+  opacity: 1;
 }
 
 .node {
@@ -411,12 +508,268 @@ button.primary:hover { filter: brightness(1.07); }
   color: var(--muted);
 }
 
+/* ---------- map comments (drawer on the right) ---------- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The drawer lives next to the toolbar and scrolls on its own. */
+.comments-drawer {
+  order: 3;
+  flex: 0 0 300px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 20px;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  overflow-y: auto;
+}
+.comments-drawer[hidden] { display: none; }
+
+.comments-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comments-drawer-title {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.comments-close {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 7px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 8px;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.comments-close:hover { background: var(--surface-2); }
+.comments-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The handle that opens the drawer: a narrow strip on the far right. */
+.comments-tab {
+  order: 4;
+  flex: 0 0 42px;
+  width: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.comments-tab:hover { background: var(--surface-2); color: var(--text); }
+.comments-tab.active {
+  background: var(--accent);
+  border-left-color: var(--accent);
+  color: #fff;
+}
+.comments-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.comments-tab.active:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.comments-tab-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.comments-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.comments-tab.active .comments-tab-count {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.comments-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.comments-section[hidden] { display: none; }
+.comments-section h3 { margin-bottom: 0; }
+
+.comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.comment-form textarea {
+  width: 100%;
+  min-height: 54px;
+  max-height: 140px;
+  resize: vertical;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.comment-form textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.comment-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.comment-form-row .tool {
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.comment-status {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.comment-status:empty { display: none; }
+.comment-status.error { color: var(--danger); }
+
+.comment-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.comment-empty[hidden] { display: none; }
+
+.comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.comment-item {
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.comment-text {
+  margin: 0 0 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.comment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.comment-time {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.comment-delete {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: var(--danger);
+  font-size: 11px;
+  cursor: pointer;
+}
+.comment-delete:hover { background: var(--surface-2); }
+.comment-delete:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 @media (max-width: 760px) {
   .toolbar { width: 190px; flex-basis: 190px; }
+  .comment-list { max-height: 180px; }
+  .comment-form-row { flex-wrap: wrap; }
+  /* The drawer overlays the canvas instead of squeezing it. */
+  .comments-drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(300px, 86vw);
+    flex-basis: auto;
+    padding-right: 46px;
+    z-index: 8;
+    box-shadow: -8px 0 24px var(--shadow);
+  }
+  .comments-tab {
+    position: relative;
+    z-index: 9;
+    flex: 0 0 32px;
+    width: 32px;
+  }
 }
 
 @media print {
   .toolbar, .statusbar, .topbar { display: none !important; }
+  .comments-drawer, .comments-tab { display: none !important; }
   .editor { height: auto; }
   .canvas-wrap { order: 1; }
 }
@@ -533,7 +886,7 @@ button.primary:hover { filter: brightness(1.07); }
 .node .selection {
   fill: none;
   stroke: #2563eb;
-  stroke-width: 2;
+  stroke-width: 2.6;
   pointer-events: none;
 }
 
@@ -609,4 +962,13 @@ button.primary:hover { filter: brightness(1.07); }
   stroke-linecap: round;
   stroke-dasharray: 7 5;
   opacity: 0.7;
+}
+
+/* ---------- index map management on narrow screens ---------- */
+@media (max-width: 520px) {
+  .map-list li { align-items: flex-start; }
+  .map-actions { width: 100%; }
+  .import-form { align-items: stretch; }
+  .import-form input[type="file"],
+  .import-form button.primary { width: 100%; }
 }

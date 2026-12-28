@@ -1,3 +1,6 @@
+import xml.etree.ElementTree as ET
+from datetime import datetime
+
 import pytest
 
 from app import services
@@ -70,6 +73,144 @@ def test_delete_map_removes_its_nodes(db_session, sample_map):
 
     assert services.get_map(sample_map.id) is None
     assert db.session.query(Node).count() == 0
+
+
+# --------------------------------------------------------------------------- #
+# Duplicate
+# --------------------------------------------------------------------------- #
+def _detailed_map(db_session):
+    """A map with a placed node, task metadata and a dated comment."""
+    mind_map = services.create_map("Original map")
+    root = services.root_node(mind_map)
+    services.update_node(
+        root,
+        {
+            "text": "Root idea",
+            "color": "#123456",
+            "pos_x": 42.0,
+            "pos_y": -7.0,
+            "pinned": True,
+            "side": -1,
+            "y_offset": 3.5,
+        },
+    )
+    services.create_node(
+        mind_map,
+        {
+            "parent_id": root.id,
+            "text": "A task",
+            "type": "task",
+            "due_date": "2026-12-31",
+            "metric": "5/day",
+            "note": "Do it",
+        },
+    )
+    comment = services.add_comment(mind_map, {"description": "Remember the milk"})
+    comment.created_at = datetime(2026, 1, 2, 3, 4, 5)
+    db.session.commit()
+    db_session.expire_all()
+    return mind_map
+
+
+def _node_facts(nodes):
+    """Every detail of a node that has to survive a duplication."""
+    return sorted(
+        (
+            node.text,
+            node.color,
+            node.text_color,
+            node.edge_color,
+            node.type,
+            node.due_date,
+            node.metric,
+            node.frequency,
+            node.note,
+            node.checked,
+            node.collapsed,
+            round(node.pos_x, 4),
+            round(node.pos_y, 4),
+            bool(node.pinned),
+            int(node.side),
+            round(node.y_offset, 4),
+        )
+        for node in nodes
+    )
+
+
+def test_duplicate_map_copies_every_node_with_its_detail(db_session):
+    source = _detailed_map(db_session)
+
+    copy = services.duplicate_map(source)
+
+    assert copy.id is not None
+    assert copy.id != source.id
+    assert len(copy.nodes) == len(source.nodes)
+    assert _node_facts(copy.nodes) == _node_facts(source.nodes)
+
+
+def test_duplicate_map_copies_the_comments_with_their_timestamps(db_session):
+    source = _detailed_map(db_session)
+    original = services.list_comments(source)
+    assert len(original) == 1
+    original_at = original[0].created_at
+
+    copy = services.duplicate_map(source)
+
+    copied = services.list_comments(copy)
+    assert len(copied) == 1
+    assert copied[0].description == "Remember the milk"
+    assert copied[0].created_at == original_at
+
+
+def test_duplicate_map_leaves_the_original_untouched(db_session):
+    source = _detailed_map(db_session)
+    nodes_before = _node_facts(source.nodes)
+    comments_before = [
+        (c.description, c.created_at) for c in services.list_comments(source)
+    ]
+
+    copy = services.duplicate_map(source)
+    db_session.expire_all()
+
+    assert source.title == "Original map"
+    assert _node_facts(source.nodes) == nodes_before
+    assert [
+        (c.description, c.created_at) for c in services.list_comments(source)
+    ] == comments_before
+    assert copy.id != source.id
+    assert len(copy.nodes) == len(source.nodes)
+
+
+def test_duplicate_map_titles_the_copy(db_session):
+    source = services.create_map("Original map")
+
+    copy = services.duplicate_map(source)
+
+    assert copy.title == "Original map (copy)"
+    assert source.title == "Original map"
+
+
+def test_the_second_copy_of_a_map_is_numbered(db_session):
+    source = services.create_map("Original map")
+
+    first = services.duplicate_map(source)
+    second = services.duplicate_map(source)
+
+    assert first.title == "Original map (copy)"
+    assert second.title == "Original map (copy 2)"
+
+
+def test_duplicate_map_keeps_the_placement_pinned(db_session):
+    source = _detailed_map(db_session)
+    root = services.root_node(source)
+    services.update_node(root, {"pos_x": 120.0, "pos_y": 40.0, "pinned": True})
+
+    copy = services.duplicate_map(source)
+
+    copied_root = services.root_node(copy)
+    assert copied_root.pos_x == 120.0
+    assert copied_root.pos_y == 40.0
+    assert copied_root.pinned is True
 
 
 # --------------------------------------------------------------------------- #
@@ -626,6 +767,157 @@ def test_import_map_rejects_a_non_object_root(db_session):
 
 
 # --------------------------------------------------------------------------- #
+# Import and export keep the placement of every node
+# --------------------------------------------------------------------------- #
+def _placed_map(db_session):
+    """A map whose nodes carry the whole placement detail."""
+    mind_map = services.create_map("Placed map")
+    root = services.root_node(mind_map)
+    child = services.create_node(mind_map, {"parent_id": root.id, "text": "Child"})
+    placements = {
+        root.id: (0.0, 0.0, True, 1, 12.5),
+        child.id: (-260.0, 48.0, True, -1, -33.5),
+    }
+    for node in mind_map.nodes:
+        pos_x, pos_y, pinned, side, y_offset = placements[node.id]
+        node.pos_x = pos_x
+        node.pos_y = pos_y
+        node.pinned = pinned
+        node.side = side
+        node.y_offset = y_offset
+    db.session.commit()
+    return mind_map
+
+
+def _placement(node) -> tuple:
+    """The whole placement detail of a node."""
+    return (node.pos_x, node.pos_y, node.pinned, node.side, node.y_offset)
+
+
+def test_the_json_export_carries_the_placement_of_every_node(db_session):
+    mind_map = _placed_map(db_session)
+
+    tree = services.tree_from_nodes(mind_map)
+
+    def collect(node):
+        found = [
+            (
+                node["text"],
+                node["pos_x"],
+                node["pos_y"],
+                node["pinned"],
+                node["side"],
+                node["y_offset"],
+            )
+        ]
+        for child in node["children"]:
+            found.extend(collect(child))
+        return found
+
+    assert collect(tree["root"]) == [
+        ("Central idea", 0.0, 0.0, True, 1, 12.5),
+        ("Child", -260.0, 48.0, True, -1, -33.5),
+    ]
+
+
+def test_a_json_round_trip_keeps_the_placement_of_every_node(db_session):
+    mind_map = _placed_map(db_session)
+    exported = services.tree_from_nodes(mind_map)
+
+    imported = services.import_map(exported)
+
+    original = {node.text: _placement(node) for node in mind_map.nodes}
+    restored = {node.text: _placement(node) for node in imported.nodes}
+    assert restored == original
+    # The arrangement survives: the imported nodes stay where they were.
+    positions = services.layout_for_map(imported)
+    for node in imported.nodes:
+        assert positions[node.id] == (node.pos_x, node.pos_y)
+
+
+def test_the_opml_export_carries_the_placement_of_every_node(db_session):
+    mind_map = _placed_map(db_session)
+
+    xml = services.export_opml(mind_map)
+    outlines = ET.fromstring(xml).find("body").findall("outline")
+
+    root = outlines[0]
+    assert root.get("_posX") == "0.0"
+    assert root.get("_posY") == "0.0"
+    assert root.get("_pinned") == "true"
+    assert root.get("_side") == "1"
+    assert root.get("_yOffset") == "12.5"
+
+    child = root.findall("outline")[0]
+    assert child.get("_posX") == "-260.0"
+    assert child.get("_posY") == "48.0"
+    assert child.get("_pinned") == "true"
+    assert child.get("_side") == "-1"
+    assert child.get("_yOffset") == "-33.5"
+
+
+def test_an_opml_round_trip_keeps_the_placement_of_every_node(db_session):
+    mind_map = _placed_map(db_session)
+
+    xml = services.export_opml(mind_map)
+    imported = services.import_map({"opml": xml})
+
+    original = {node.text: _placement(node) for node in mind_map.nodes}
+    restored = {node.text: _placement(node) for node in imported.nodes}
+    assert restored == original
+
+
+def test_an_opml_without_positions_still_imports_with_the_automatic_layout(db_session):
+    xml = (
+        "<opml version='2.0'><head><title>Other tool</title></head>"
+        "<body><outline text='Root'><outline text='Child'/></outline></body></opml>"
+    )
+
+    imported = services.import_map({"opml": xml})
+
+    assert imported.title == "Other tool"
+    # Nothing is pinned: the automatic layout is still in charge.
+    assert all(node.pinned is False for node in imported.nodes)
+    assert all(node.side == 0 for node in imported.nodes)
+    assert all(node.y_offset == 0.0 for node in imported.nodes)
+    child = [node for node in imported.nodes if node.text == "Child"][0]
+    positions = services.layout_for_map(imported)
+    assert positions[child.id] != (0.0, 0.0)
+
+
+def test_an_opml_with_malformed_positions_falls_back_to_zero(db_session):
+    xml = (
+        "<opml version='2.0'><head><title>Broken</title></head>"
+        "<body><outline text='Root' _posX='abc' _posY='12' _side='x' _yOffset='nope'>"
+        "<outline text='Child'/></outline></body></opml>"
+    )
+
+    imported = services.import_map({"opml": xml})
+
+    root = services.root_node(imported)
+    assert root.pos_x == 0.0
+    assert root.pos_y == 12.0
+    assert root.side == 0
+    assert root.y_offset == 0.0
+    assert root.pinned is False
+
+
+def test_a_json_import_with_malformed_positions_falls_back_to_zero(db_session):
+    payload = {
+        "title": "Broken",
+        "root": {"text": "Root", "pos_x": "abc", "pos_y": "7", "side": "x", "y_offset": "nope"},
+    }
+
+    imported = services.import_map(payload)
+
+    root = services.root_node(imported)
+    assert root.pos_x == 0.0
+    assert root.pos_y == 7.0
+    assert root.side == 0
+    assert root.y_offset == 0.0
+
+
+# --------------------------------------------------------------------------- #
 # The specification importer and its metadata
 # --------------------------------------------------------------------------- #
 def _node(mind_map, text):
@@ -821,6 +1113,127 @@ def test_a_new_node_is_pinned_so_the_arrangement_stays_manual(db_session, sample
 
 def test_a_node_with_an_explicit_position_keeps_it(db_session, sample_map):
     node = services.create_node(sample_map, {"text": "Placed", "pos_x": 12.0, "pos_y": -34.0})
+
+    assert node.pos_x == 12.0
+    assert node.pos_y == -34.0
+    assert node.pinned is True
+
+
+# --------------------------------------------------------------------------- #
+# A new node only touches itself
+# --------------------------------------------------------------------------- #
+def _branched_map(db_session):
+    """A map with a branch on the right of the centre and one on the left."""
+    mind_map = services.create_map("Branched")
+    root = _root(mind_map)
+    right = services.create_node(mind_map, {"parent_id": root.id, "text": "Right"})
+    left = services.create_node(mind_map, {"parent_id": root.id, "text": "Left"})
+    # The branches are dragged to the two sides of the central topic.
+    services.update_node(right, {"pos_x": 300.0, "pos_y": 0.0, "pinned": True})
+    services.update_node(left, {"pos_x": -300.0, "pos_y": 0.0, "pinned": True})
+    return mind_map, root, right, left
+
+
+def _placement(node):
+    """Everything about a node that must not change when a node is added."""
+    return (node.pos_x, node.pos_y, node.pinned, node.side, node.y_offset)
+
+
+def test_adding_a_child_leaves_every_other_node_exactly_where_it_was(
+    db_session, sample_map
+):
+    before = {node.id: _placement(node) for node in sample_map.nodes}
+
+    node = services.create_node(
+        sample_map, {"parent_id": _root(sample_map).id, "text": "New"}
+    )
+
+    after = {
+        other.id: _placement(other)
+        for other in sample_map.nodes
+        if other.id != node.id
+    }
+    assert after == {key: value for key, value in before.items() if key != node.id}
+
+
+def test_adding_a_child_does_not_move_the_other_nodes_of_the_layout(
+    db_session, sample_map
+):
+    before = services.layout_for_map(sample_map)
+
+    services.create_node(sample_map, {"parent_id": _root(sample_map).id, "text": "New"})
+
+    after = services.layout_for_map(sample_map)
+    for node_id, position in before.items():
+        assert after[node_id] == pytest.approx(position)
+
+
+def test_a_new_child_lands_to_the_right_of_a_parent_on_the_right_branch(db_session):
+    mind_map, root, right, left = _branched_map(db_session)
+
+    node = services.create_node(mind_map, {"parent_id": right.id, "text": "Right child"})
+
+    # 300px from the centre of the parent: the width of a node, the gap of
+    # the layout and a little extra room.
+    assert node.pos_x == pytest.approx(600.0)
+    assert node.pos_y == pytest.approx(44.0)
+
+
+def test_a_new_child_lands_to_the_left_of_a_parent_on_the_left_branch(db_session):
+    mind_map, root, right, left = _branched_map(db_session)
+
+    node = services.create_node(mind_map, {"parent_id": left.id, "text": "Left child"})
+
+    assert node.pos_x == pytest.approx(-600.0)
+    assert node.pos_y == pytest.approx(44.0)
+
+
+def test_a_new_child_lands_under_the_children_the_parent_already_has(db_session):
+    mind_map, root, right, left = _branched_map(db_session)
+
+    first = services.create_node(mind_map, {"parent_id": right.id, "text": "First"})
+    second = services.create_node(mind_map, {"parent_id": right.id, "text": "Second"})
+
+    assert first.pos_y == pytest.approx(44.0)
+    assert second.pos_y == pytest.approx(88.0)
+    assert second.pos_x == pytest.approx(first.pos_x)
+
+
+def test_the_children_of_the_central_topic_go_to_the_right(db_session, sample_map):
+    node = services.create_node(
+        sample_map, {"parent_id": _root(sample_map).id, "text": "New"}
+    )
+
+    assert node.pos_x == pytest.approx(300.0)
+
+
+def test_a_new_child_follows_the_stored_side_of_its_branch(db_session):
+    mind_map, root, right, left = _branched_map(db_session)
+    # The branch sits on the axis of the central topic, so only the side it
+    # remembers tells which way its child goes.
+    services.update_node(left, {"pos_x": 0.0, "pos_y": 0.0, "side": -1})
+
+    node = services.create_node(mind_map, {"parent_id": left.id, "text": "Left child"})
+
+    assert node.pos_x == pytest.approx(-300.0)
+    assert node.pos_y == pytest.approx(44.0)
+
+
+def test_a_branch_without_a_side_sends_its_child_to_the_right(db_session):
+    mind_map, root, right, left = _branched_map(db_session)
+    # The branch sits on the axis of the central topic and remembers no side.
+    services.update_node(left, {"pos_x": 0.0, "pos_y": 0.0})
+
+    node = services.create_node(mind_map, {"parent_id": left.id, "text": "Child"})
+
+    assert node.pos_x == pytest.approx(300.0)
+
+
+def test_a_new_child_keeps_the_place_the_payload_asks_for(db_session, sample_map):
+    node = services.create_node(
+        sample_map,
+        {"parent_id": _root(sample_map).id, "text": "Placed", "pos_x": 12.0, "pos_y": -34.0},
+    )
 
     assert node.pos_x == 12.0
     assert node.pos_y == -34.0

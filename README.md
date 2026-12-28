@@ -22,22 +22,26 @@ deploy it.
 | Node toolbar | A **floating toolbar over the selected node** with the nine actions: IA/Magia, Formato/Estilo, Texto/Tipografía, Imagen, Adjunto, Enlace, Conector/Relación, Comentario/Nota and Más opciones |
 | Selection | The selected node gets a **blue rounded outline** and a **round blue `+` button** under it that adds a child. **Select box** (or `Shift + drag` on empty canvas) selects every node inside the rectangle; dragging any selected node moves the whole group together, preserving offsets |
 | Group movement | Every selected node keeps its blue outline (the floating toolbar hides without a single active node); the group is pinned where dropped in one bulk save |
-| Tasks | Any leaf can become a task with a **due date, a metric and a frequency** (daily, weekly, monthly, once), and it can be ticked off |
+| Tasks | Any leaf can become a task with a **due date, a metric and a frequency** (daily, weekly, monthly, once); ticking it off strikes the label through |
+| Strike through | Any node can be struck or unstruck from **Más opciones → Tachar / Quitar tachado**; the state survives reloads and task ticks share it |
 | Per node extras | A note, a link, an image, an attachment and a cross relation to another node |
 | Tree editing | Add children and siblings, reparent by dragging a node onto another, delete a branch, collapse/expand subtrees |
 | Balanced first layout | On import the central topic sits in the **middle** and the branches spread to **both sides**, balanced by how heavy each branch is; every node is then pinned so the arrangement is manual from that moment on |
 | Two sided branches | Drag a branch across the centre and it changes sides, staying **pinned exactly where you drop it** |
 | Free placement | Every new or imported node is **pinned exactly where it lands**. Drag any node and only that node moves; nothing re-balances the rest of the map, and the position survives a reload |
+| Adding a node | A new child appears **next to its parent, on the side of the branch it belongs to** (the children of the central topic go to the right, a branch on the left gets its child on the left), a little further than the gap of the layout and **under the children the parent already has**. Adding a node **moves nothing else**: no other node changes its position, its pin or its side, and the node does not jump when the server answers |
 | Make centre | Promote the selected branch to be the new central topic |
 | Automatic colours | Every node gets a colour and the **connector and the junction circle take it automatically** - never by hand. A new node inherits the colour of its branch |
-| Dark mode | Toggle from the toolbar; the choice is remembered in the browser |
-| Canvas | White background, pan, zoom, fit-to-view, optional dot grid |
+| Dark mode | Toggle from the toolbar; the choice is saved in `localStorage` and restored after a reload |
+| Canvas | White background, pan, zoom, fit-to-view, optional dot grid; the grid preference is saved in `localStorage` and restored after a reload |
 | Touch | One finger pans, one finger on a node moves it (or the whole selected group), two fingers pinch to zoom; `Select box` is the touch entry point for marquee selection |
-| Inline editing | Double-click a node and the editor opens **exactly over its label**, with the same font, size, colour and alignment; `Enter` saves and `Escape` cancels |
+| Inline editing | Double-click a node and the editor opens **exactly over its label**, with the same font, size, colour and alignment; the selected outline keeps the same size it had on click; `Enter` saves and `Escape` cancels |
 | Persistence | Every change is written to the database immediately; viewport position is restored on reload |
 | Undo/redo | Snapshot based, restores the whole tree through the API, task metadata included |
-| Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF, and the radial spec format |
-| Keyboard | `Tab` child · `Enter` sibling · `Del` delete · `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo · `Ctrl+S` save viewport · `Esc` cancels the box and disarms `Select box` |
+| Import/Export | Native JSON, OPML (interchange with other mind map tools), PNG export, print to PDF, and the radial spec format. An exported map keeps the **exact node placement** on import: position, pinned flag, side and vertical offset travel with it |
+| Map management | Create maps, import an exported JSON or OPML file from the index, rename a map from the list or by clicking the editor title, **duplicate a map** (the copy keeps the tree, the exact placement, the task metadata and the comments, and is titled `<title> (copy)`, `<title> (copy 2)`, ...), and delete maps with confirmation. The actions of every row are **icon-only buttons**: the accessible name travels in the `aria-label` of the button, the `title` keeps the tooltip, and the icons are hidden from assistive technology |
+| Map comments | Brief reminders per map, kept in their own **drawer on the right**: open it from the handle on the far right (it shows how many comments the map has) and close it with the `×` button or `Esc`. Every comment shows its description and a localized date/time, and deleting one asks for confirmation. Comments travel with JSON and OPML export/import |
+| Keyboard | `Tab` child · `Enter` sibling · `Del` delete · `Ctrl+Z`/`Ctrl+Shift+Z` undo/redo · `Ctrl+S` save viewport · `Esc` cancels the box, disarms `Select box` and closes the comments drawer |
 
 ## Quick start (local, SQLite)
 
@@ -80,6 +84,23 @@ export DATABASE_URL="mysql+pymysql://user:password@host:3306/mindmap?charset=utf
 .venv/bin/python wsgi.py
 ```
 
+Or let the application build the URL from the `DB_*` keys (the user and the
+password are URL-encoded, so special characters are safe):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | — | The whole URL. It wins over every other key. |
+| `DB_HOST` | — | The MySQL host. Without it the app stays on SQLite. |
+| `DB_NAME` | `mindmap` | The database name. |
+| `DB_USER` | — | The user. Without it the URL carries no credentials. |
+| `DB_PASSWORD` | — | The password. |
+| `DB_PORT` | `3306` | The port. |
+| `DB_CHARSET` | `utf8mb4` | The charset of the connection. |
+
+```bash
+DB_HOST=host DB_NAME=mindmap DB_USER=user DB_PASSWORD=secret .venv/bin/python wsgi.py
+```
+
 Create the schema once with any MySQL client (the app creates tables on
 startup for a fresh database):
 
@@ -89,7 +110,99 @@ CREATE DATABASE mindmap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 `PyMySQL` is a pure-Python driver, so no native build is needed on the host.
 
-Copy `.env.example` to `.env` to keep the configuration in a file.
+Copy `.env.example` to `.env` to keep the configuration in a file: the
+application reads it on startup (without overriding the variables that are
+already exported).
+
+## Docker
+
+The image serves the application on **port 80** with gunicorn and talks to a
+remote MySQL through the environment: `DATABASE_URL` is the key that carries
+the whole connection string (`DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`
+and `DB_PORT` are the alternative). **No credential value is ever written
+into the repository**: the compose file reads the keys from a local `.env`
+file (git ignores it).
+
+### Build
+
+```bash
+docker build -t lob-mindmap:latest .
+```
+
+### Run
+
+Copy `.env.example` to `.env` and fill the **database URL** (`DATABASE_URL` is
+the key; the `DB_*` keys are only an alternative for the same thing):
+
+```bash
+cp .env.example .env
+$EDITOR .env
+```
+
+```ini
+DATABASE_URL=mysql+pymysql://<user>:<password>@<host>:3306/<database>?charset=utf8mb4
+```
+
+The password is never written into the repository: it lives in that local
+`.env` file (git ignores it) or in the environment of the container.
+
+```bash
+docker compose up -d --build
+```
+
+The application is published on <http://localhost:8080>.
+
+Without compose the keys travel as environment variables:
+
+```bash
+docker run --rm -p 8080:80 \
+    -e DATABASE_URL='mysql+pymysql://<user>:<password>@<host>:3306/<database>?charset=utf8mb4' \
+    lob-mindmap:latest
+```
+
+The `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DB_PORT` keys are
+also honoured (the URL is built from them, with the password URL-encoded);
+`DATABASE_URL` always wins when it is set.
+
+### The schema and the data
+
+The **schema is created by the application**: `create_all()` runs when the
+container starts, so the database only has to exist.
+
+```sql
+CREATE DATABASE mindmap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+The **data is seeded by hand**: the container never seeds on its own
+(`SEED_ON_START=0`), so the database stays empty until the SQL file that
+ships with the repository is applied:
+
+```bash
+mysql -h your-mysql-host -u your-user -p mindmap < sql/seed.sql
+```
+
+That file is generated from the application itself (the schema from the
+SQLAlchemy models, the data from the real importer), so it never drifts away
+from the code. Regenerate it after a schema change:
+
+```bash
+.venv/bin/python scripts/generate_seed_sql.py
+```
+
+### Password
+
+`APP_PASSWORD` locks the instance behind a basic authentication (the user is
+`user`). Put it in the `.env` file next to the database keys.
+
+### Notes
+
+- The container waits up to 60 seconds for the database before it starts
+  (`docker/wait_for_db.py`); the password never reaches the logs.
+- It runs as a non-root user: the python binary carries the
+  `cap_net_bind_service` capability, which is what lets gunicorn bind port
+  80.
+- The health check fetches `/static/css/app.css`, a public static file, so
+  it also works on an instance behind a password.
 
 ## The bundled map
 
@@ -99,6 +212,9 @@ when the database has no maps yet, and on demand:
 ```bash
 .venv/bin/flask --app wsgi seed-mi-vida
 ```
+
+`SEED_ON_START=0` switches the automatic import off (the container sets it,
+so the data is applied by hand with `sql/seed.sql`).
 
 ## Running the tests
 
@@ -138,6 +254,10 @@ themselves when Playwright is not installed.
 | `GET` | `/api/maps/<id>` | Map, nodes and computed layout |
 | `PATCH` | `/api/maps/<id>` | Rename / store the viewport |
 | `DELETE` | `/api/maps/<id>` | Delete a map |
+| `POST` | `/api/maps/<id>/duplicate` | Duplicate a map (tree, placement and comments) |
+| `GET` | `/api/maps/<id>/comments` | List the map comments (newest first) |
+| `POST` | `/api/maps/<id>/comments` | Add a comment (1–500 characters) |
+| `DELETE` | `/api/maps/<id>/comments/<comment_id>` | Delete a comment |
 | `POST` | `/api/maps/<id>/nodes` | Add a node |
 | `PATCH` | `/api/nodes/<id>` | Update text, colours, position, collapse or parent |
 | `DELETE` | `/api/nodes/<id>` | Delete a node and its subtree |
@@ -162,13 +282,16 @@ app/
   __init__.py      application factory
   config.py        env-driven configuration (SQLite default, MySQL ready)
   extensions.py    shared SQLAlchemy object + SQLite foreign-key pragma
-  models.py        MindMap and Node models
+  models.py        MindMap, Node and MapComment models
   layout.py        pure-Python tree layout (server side, unit tested)
   services.py      business logic: maps, nodes, import/export
   api.py           JSON API blueprint
   views.py         HTML page routes
   templates/       Jinja templates
   static/          CSS and the vanilla-JS editor
+docker/            entry point and database wait for the container
+scripts/           maintenance scripts (the seed generator)
+sql/seed.sql       the manual seed (schema + the bundled map)
 tests/             pytest suite (models, layout, services, API, pages)
 odd/tasks/         feature document with the task breakdown
 ```
@@ -230,9 +353,11 @@ curl -X POST http://127.0.0.1:5000/api/maps/import-spec \
   is placed once and pinned immediately. Dragging changes only the node the
   user moved (plus any legacy unpinned descendants) and another node never
   re-balances the map. A box selection moves as one translated group and pins
-  every member in one bulk request. The automatic layout only runs for new
-  nodes and for explicit API relayout calls; the editor has no `Auto-arrange`
-  button.
+  every member in one bulk request. A new node is **not** placed by the
+  automatic layout any more: it lands next to its parent, on the side of the
+  branch of that parent, and no other node is written. The automatic layout
+  only runs for the first paint of an imported map and for explicit API
+  relayout calls; the editor has no `Auto-arrange` button.
 - **Restructuring is limited to the second level.** Only a direct child of the
   root may become the new root (`POST /api/nodes/<id>/flip`). Deeper levels
   keep their hierarchy, because inverting them would scramble the map.

@@ -27,3 +27,12 @@ def create_map():
     title = request.form.get("title", "").strip() or "Untitled map"
     mind_map = services.create_map(title)
     return redirect(url_for("views.editor", map_id=mind_map.id))
+
+
+@bp.post("/maps/<int:map_id>/delete")
+def delete_map(map_id: int):
+    mind_map = services.get_map(map_id)
+    if mind_map is None:
+        return render_template("missing.html", map_id=map_id), 404
+    services.delete_map(mind_map)
+    return redirect(url_for("views.index"))

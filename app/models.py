@@ -35,6 +35,22 @@ class MindMap(db.Model):
         passive_deletes=True,
         lazy="selectin",
     )
+    comments: Mapped[list["MapComment"]] = relationship(
+        "MapComment",
+        back_populates="map",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+    )
+
+    @property
+    def node_count(self) -> int:
+        """How many nodes the map holds.
+
+        The index template reads this attribute, so it has to live on the
+        model and not only in the serialized dictionary.
+        """
+        return len(self.nodes)
 
     def to_dict(self) -> dict:
         return {
@@ -45,7 +61,7 @@ class MindMap(db.Model):
             "viewport_x": self.viewport_x,
             "viewport_y": self.viewport_y,
             "viewport_zoom": self.viewport_zoom,
-            "node_count": len(self.nodes),
+            "node_count": self.node_count,
         }
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
@@ -148,3 +164,32 @@ class Node(db.Model):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Node id={self.id} text={self.text!r} parent={self.parent_id}>"
+
+
+class MapComment(db.Model):
+    """A brief reminder attached to a mind map."""
+
+    __tablename__ = "map_comments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    map_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("mind_maps.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=utcnow)
+
+    map: Mapped["MindMap"] = relationship("MindMap", back_populates="comments")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "map_id": self.map_id,
+            "description": self.description,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<MapComment id={self.id} map={self.map_id}>"

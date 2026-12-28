@@ -10,12 +10,42 @@ import json
 import pathlib
 import urllib.request
 
+import pytest
+
 from tests.ui.conftest import api, node_boxes, overlaps
 
 
 def _status(page, live_server, path):
     with urllib.request.urlopen(live_server + path) as response:
         return response.status, json.loads(response.read().decode())
+
+
+def _transforms(editor):
+    """The rendered position of every node, by its label."""
+    return editor.evaluate(
+        """() => {
+             const out = {};
+             document.querySelectorAll('#layer-nodes > g.node').forEach((g) => {
+               const title = g.querySelector('title');
+               out[title ? title.textContent : ''] = g.style.transform;
+             });
+             return out;
+           }"""
+    )
+
+
+def _positions(editor):
+    """The position of every node, by its label."""
+    return editor.evaluate(
+        """() => {
+             const out = {};
+             window.mindmap.state.nodes.forEach((node, id) => {
+               const pos = window.mindmap.state.positions.get(id);
+               out[node.text] = { x: pos.x, y: pos.y };
+             });
+             return out;
+           }"""
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -368,6 +398,43 @@ def test_the_inline_editor_sits_exactly_over_the_node_label(editor):
         assert abs(geometry["inputLeft"] - geometry["labelLeft"]) <= 2
 
 
+def test_the_selected_outline_keeps_its_size_while_editing(editor, live_server, simple_map):
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [item for item in payload["nodes"] if item["text"] == "Leaf"][0]
+    # A leaf is regular weight until it is selected: a long label makes the
+    # change to bold visible in the measured width.
+    api(live_server, "PATCH", "/api/nodes/%d" % leaf["id"],
+        {"text": "Leaf with a long label for selection"})
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+
+    node_id = leaf["id"]
+    node = editor.locator('#layer-nodes > g.node[data-id="%s"]' % node_id)
+    node.click()
+    editor.wait_for_timeout(300)
+
+    def outline():
+        return editor.evaluate(
+            """(id) => {
+                 const group = document.querySelector(
+                   '#layer-nodes > g.node[data-id="' + id + '"]'
+                 );
+                 const box = group.querySelector('rect.selection').getBoundingClientRect();
+                 return { left: box.left, top: box.top, width: box.width, height: box.height };
+               }""",
+            node_id,
+        )
+
+    clicked = outline()
+    node.dblclick()
+    editor.wait_for_selector("#node-editor:not([hidden])")
+    editor.wait_for_timeout(150)
+    editing = outline()
+
+    for key in ("left", "top", "width", "height"):
+        assert abs(editing[key] - clicked[key]) <= 0.5
+
+
 def test_moving_a_branch_across_the_centre_switches_its_side(editor, live_server, simple_map):
     # The branch is dragged past the central topic, so it has to land on the
     # other half of the canvas.
@@ -420,6 +487,46 @@ def test_the_theme_is_kept_after_a_reload(editor):
 
     assert editor.evaluate("() => document.documentElement.getAttribute('data-theme')") == "dark"
 
+    # Switching back to light is stored too.
+    editor.click("#btn-theme")
+    editor.wait_for_timeout(200)
+    assert editor.evaluate("() => localStorage.getItem('mindmap-theme')") == "light"
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    assert editor.evaluate("() => document.documentElement.getAttribute('data-theme')") != "dark"
+    assert editor.evaluate("() => localStorage.getItem('mindmap-theme')") == "light"
+    assert editor.locator("#btn-theme").text_content() == "Dark"
+
+
+def test_the_grid_mode_is_kept_in_local_storage_after_a_reload(editor):
+    def grid_on():
+        return editor.evaluate(
+            "() => document.getElementById('canvas').classList.contains('grid')"
+        )
+
+    assert grid_on() is False
+    editor.click("#btn-grid")
+    editor.wait_for_timeout(200)
+    assert grid_on() is True
+    assert editor.evaluate("() => localStorage.getItem('mindmap-grid')") == "on"
+    assert editor.locator("#btn-grid").get_attribute("aria-pressed") == "true"
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    assert grid_on() is True
+    assert editor.evaluate("() => localStorage.getItem('mindmap-grid')") == "on"
+    assert editor.locator("#btn-grid").get_attribute("aria-pressed") == "true"
+
+    editor.click("#btn-grid")
+    editor.wait_for_timeout(200)
+    assert grid_on() is False
+    assert editor.evaluate("() => localStorage.getItem('mindmap-grid')") == "off"
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    assert grid_on() is False
+    assert editor.locator("#btn-grid").get_attribute("aria-pressed") == "false"
+
 
 def test_the_arrangement_is_manual_and_only_the_dragged_node_moves(editor, live_server, simple_map):
     # The arrangement is done by hand: a node stays exactly where it was
@@ -460,6 +567,84 @@ def test_a_new_node_is_placed_next_to_its_parent_and_stays_there(editor, live_se
     assert children
     # The new node is pinned: it will not move on its own any more.
     assert children[0]["pinned"] is True
+
+
+def test_adding_a_child_keeps_the_other_nodes_where_they_are(editor, live_server, simple_map):
+    before = _transforms(editor)
+
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+    editor.click("#btn-child")
+    editor.wait_for_timeout(900)
+
+    after = _transforms(editor)
+    # The rest of the map did not move on the screen.
+    for label in ("Central idea", "Branch A", "Branch B", "Leaf"):
+        assert after[label] == before[label]
+    assert "New idea" in after
+
+
+def test_a_new_child_lands_on_the_side_of_its_branch(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+    editor.click("#btn-child")
+    editor.wait_for_timeout(900)
+
+    positions = _positions(editor)
+    # The branch sits on the right of the central topic: the child follows.
+    assert positions["New idea"]["x"] > positions["Branch A"]["x"]
+    assert positions["New idea"]["x"] == pytest.approx(positions["Branch A"]["x"] + 300)
+    # And it lands under the children the parent already has: "Branch A"
+    # already carries the leaf, so the new node is two steps below it.
+    assert positions["New idea"]["y"] == pytest.approx(positions["Branch A"]["y"] + 88)
+    assert positions["New idea"]["y"] > positions["Leaf"]["y"]
+
+
+def test_a_new_child_of_a_left_branch_lands_on_the_left(editor, live_server, simple_map):
+    # "Branch B" sits on the left of the central topic.
+    editor.locator("#layer-nodes > g.node", has_text="Branch B").first.click()
+    editor.wait_for_timeout(300)
+    editor.click("#btn-child")
+    editor.wait_for_timeout(900)
+
+    positions = _positions(editor)
+    assert positions["Branch B"]["x"] < positions["Central idea"]["x"]
+    assert positions["New idea"]["x"] < positions["Branch B"]["x"]
+    assert positions["New idea"]["x"] == pytest.approx(positions["Branch B"]["x"] - 300)
+
+
+def test_the_new_node_does_not_jump_when_the_server_answers(editor, live_server, simple_map):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    # The optimistic place, read in the same task as the click: the answer of
+    # the server cannot have arrived yet.
+    optimistic = editor.evaluate(
+        """() => {
+             document.getElementById('btn-child').click();
+             const st = window.mindmap.state;
+             let out = null;
+             st.nodes.forEach((node, id) => {
+               if (node.text === 'New idea') { out = st.positions.get(id); }
+             });
+             return out;
+           }"""
+    )
+    assert optimistic is not None
+
+    editor.wait_for_timeout(900)
+    final = editor.evaluate(
+        """() => {
+             const st = window.mindmap.state;
+             let out = null;
+             st.nodes.forEach((node, id) => {
+               if (node.text === 'New idea') { out = st.positions.get(id); }
+             });
+             return out;
+           }"""
+    )
+    # The server places the node exactly where the browser did.
+    assert (final["x"], final["y"]) == (optimistic["x"], optimistic["y"])
 
 
 def test_the_toolbar_is_on_the_right(editor):
@@ -634,6 +819,88 @@ def test_a_task_can_be_ticked_off_and_the_state_survives_a_reload(editor, live_s
              .filter((n) => n.text === 'Leaf').map((n) => n.checked)"""
     )
     assert checked == [True]
+    decoration = editor.evaluate(
+        """() => {
+             const group = Array.from(document.querySelectorAll('#layer-nodes > g.node'))
+               .find((g) => g.querySelector('text').textContent === 'Leaf');
+             return getComputedStyle(group.querySelector('text')).textDecorationLine;
+           }"""
+    )
+    assert "line-through" in decoration
+
+
+def test_any_node_can_be_struck_and_untoggled_from_more_options(editor, live_server, simple_map):
+    original = editor.locator("#layer-nodes > g.node", has_text="Leaf").first
+    node_id = original.get_attribute("data-id")
+    node = editor.locator('#layer-nodes > g.node[data-id="%s"]' % node_id)
+    node.click()
+    editor.wait_for_timeout(300)
+
+    editor.click("#node-toolbar button[data-action='more']")
+    editor.wait_for_selector("#node-panel:not([hidden])")
+    editor.click("#node-panel .panel-item:has-text('Tachar')")
+    editor.wait_for_timeout(800)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [item for item in payload["nodes"] if item["text"] == "Leaf"][0]
+    assert leaf["checked"] is True
+    struck = editor.evaluate(
+        """(id) => {
+             const group = document.querySelector(
+               '#layer-nodes > g.node[data-id="' + id + '"]'
+             );
+             const text = group.querySelector('text');
+             return {
+               classes: group.getAttribute('class'),
+               decoration: getComputedStyle(text).textDecorationLine,
+             };
+           }""",
+        node_id,
+    )
+    assert "checked" in struck["classes"].split()
+    assert "line-through" in struck["decoration"]
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    reloaded = editor.evaluate(
+        """(id) => {
+             const group = document.querySelector(
+               '#layer-nodes > g.node[data-id="' + id + '"]'
+             );
+             return {
+               classes: group.getAttribute('class'),
+               decoration: getComputedStyle(group.querySelector('text')).textDecorationLine,
+             };
+           }""",
+        node_id,
+    )
+    assert "checked" in reloaded["classes"].split()
+    assert "line-through" in reloaded["decoration"]
+
+    editor.locator('#layer-nodes > g.node[data-id="%s"]' % node_id).click()
+    editor.wait_for_timeout(300)
+    editor.click("#node-toolbar button[data-action='more']")
+    editor.wait_for_selector("#node-panel:not([hidden])")
+    editor.click("#node-panel .panel-item:has-text('Quitar tachado')")
+    editor.wait_for_timeout(800)
+
+    status, payload = api(live_server, "GET", "/api/maps/%d" % simple_map)
+    leaf = [item for item in payload["nodes"] if item["text"] == "Leaf"][0]
+    assert leaf["checked"] is False
+    cleared = editor.evaluate(
+        """(id) => {
+             const group = document.querySelector(
+               '#layer-nodes > g.node[data-id="' + id + '"]'
+             );
+             return {
+               classes: group.getAttribute('class'),
+               decoration: getComputedStyle(group.querySelector('text')).textDecorationLine,
+             };
+           }""",
+        node_id,
+    )
+    assert "checked" not in cleared["classes"].split()
+    assert "line-through" not in cleared["decoration"]
 
 
 def test_a_note_is_stored_and_shows_up_as_a_badge(editor, live_server, simple_map):
@@ -794,3 +1061,91 @@ def test_a_label_and_its_junction_circle_do_not_overlap(editor):
         }"""
     )
     assert overlaps == []
+
+
+# --------------------------------------------------------------------------- #
+# Contrast: a louder selection, a quieter struck node
+# --------------------------------------------------------------------------- #
+def test_the_selection_outline_is_thicker_than_before(editor):
+    editor.locator("#layer-nodes > g.node", has_text="Branch A").first.click()
+    editor.wait_for_timeout(300)
+
+    widths = editor.evaluate(
+        """() => Array.from(document.querySelectorAll('#layer-nodes > g.node > rect.selection'))
+             .filter((r) => !r.hasAttribute('display'))
+             .map((r) => parseFloat(getComputedStyle(r).strokeWidth))"""
+    )
+    assert len(widths) == 1
+    assert widths[0] >= 2.5
+
+
+def _strike_the_leaf(editor):
+    """Strike the leaf of the map and return the id of its node."""
+    node = editor.locator("#layer-nodes > g.node", has_text="Leaf").first
+    node_id = node.get_attribute("data-id")
+    node.click()
+    editor.wait_for_timeout(300)
+    editor.click("#node-toolbar button[data-action='more']")
+    editor.wait_for_selector("#node-panel:not([hidden])")
+    editor.click("#node-panel .panel-item:has-text('Tachar')")
+    editor.wait_for_timeout(800)
+    return node_id
+
+
+def _label_style(editor, node_id):
+    """The computed style of the label of a node."""
+    return editor.evaluate(
+        """(id) => {
+             const group = document.querySelector(
+               '#layer-nodes > g.node[data-id="' + id + '"]'
+             );
+             const style = getComputedStyle(group.querySelector('text'));
+             return {
+               decoration: style.textDecorationLine,
+               opacity: parseFloat(style.opacity),
+             };
+           }""",
+        node_id,
+    )
+
+
+def test_a_struck_node_recedes_and_stays_that_way_after_a_reload(editor):
+    node_id = _strike_the_leaf(editor)
+
+    struck = _label_style(editor, node_id)
+    assert "line-through" in struck["decoration"]
+    assert struck["opacity"] < 1
+
+    editor.reload()
+    editor.wait_for_function("window.mindmap && window.mindmap.state.nodes.size > 0")
+    reloaded = _label_style(editor, node_id)
+    assert "line-through" in reloaded["decoration"]
+    assert reloaded["opacity"] < 1
+
+
+def test_a_checked_and_selected_node_keeps_a_visible_outline(editor):
+    node_id = _strike_the_leaf(editor)
+    editor.locator('#layer-nodes > g.node[data-id="%s"]' % node_id).click()
+    editor.wait_for_timeout(300)
+
+    result = editor.evaluate(
+        """(id) => {
+             const group = document.querySelector(
+               '#layer-nodes > g.node[data-id="' + id + '"]'
+             );
+             const outline = group.querySelector('rect.selection');
+             const style = getComputedStyle(outline);
+             return {
+               hidden: outline.hasAttribute('display'),
+               stroke: style.stroke,
+               strokeWidth: parseFloat(style.strokeWidth),
+               opacity: parseFloat(getComputedStyle(group.querySelector('text')).opacity),
+             };
+           }""",
+        node_id,
+    )
+    assert result["hidden"] is False
+    assert result["stroke"] != "none"
+    assert result["strokeWidth"] >= 2.5
+    # The label recedes, the outline does not.
+    assert result["opacity"] < 1

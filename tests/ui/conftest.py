@@ -95,6 +95,7 @@ def simple_map(live_server):
     status, payload = api(live_server, "GET", "/api/maps/%d" % map_id)
     root_id = [n["id"] for n in payload["nodes"] if n["parent_id"] is None][0]
 
+    branches = {}
     for label in ("Branch A", "Branch B"):
         status, payload = api(
             live_server,
@@ -103,6 +104,7 @@ def simple_map(live_server):
             {"parent_id": root_id, "text": label},
         )
         assert status == 201
+        branches[label] = payload["node"]["id"]
         if label == "Branch A":
             api(
                 live_server,
@@ -110,6 +112,16 @@ def simple_map(live_server):
                 "/api/maps/%d/nodes" % map_id,
                 {"parent_id": payload["node"]["id"], "text": "Leaf"},
             )
+    # A new child of the central topic always lands on its right, so the
+    # second branch is moved to the left: the map has a branch on each side,
+    # the way a user arranges it.
+    status, _ = api(
+        live_server,
+        "PATCH",
+        "/api/nodes/%d" % branches["Branch B"],
+        {"pos_x": -300.0, "pos_y": 0.0},
+    )
+    assert status == 200
     return map_id
 
 

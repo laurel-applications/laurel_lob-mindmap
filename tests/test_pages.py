@@ -129,6 +129,14 @@ def test_index_without_maps(client):
     assert b"No maps yet" in response.data
 
 
+def test_index_shows_how_many_nodes_each_map_has(client, sample_map):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    # The sample map holds a root, a child and a grandchild.
+    assert b"3 nodes" in response.data
+
+
 def test_editor_page_renders_the_canvas(client, sample_map):
     response = client.get(f"/maps/{sample_map.id}")
 
@@ -163,3 +171,44 @@ def test_create_map_without_a_title_uses_the_default(client):
 def test_static_assets_are_served(client):
     assert client.get("/static/css/app.css").status_code == 200
     assert client.get("/static/js/editor.js").status_code == 200
+    assert client.get("/static/js/maps.js").status_code == 200
+
+
+def test_index_has_the_map_management_controls(client, sample_map):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert b'id="import-file"' in response.data
+    assert b'id="btn-import"' in response.data
+    assert b'id="import-status"' in response.data
+    assert b'aria-live="polite"' in response.data
+    assert b"maps.js" in response.data
+    assert b"data-map-id=" in response.data
+    assert b"data-map-title=" in response.data
+    assert b"Rename" in response.data
+    assert f'action="/maps/{sample_map.id}/delete"'.encode() in response.data
+
+
+def test_deleting_a_map_removes_it_and_its_nodes(client, sample_map):
+    from sqlalchemy import select
+
+    from app import services
+    from app.extensions import db
+    from app.models import Node
+
+    map_id = sample_map.id
+    response = client.post(f"/maps/{map_id}/delete")
+
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/"
+    with client.application.app_context():
+        assert services.get_map(map_id) is None
+        remaining = db.session.scalars(select(Node).where(Node.map_id == map_id)).all()
+        assert remaining == []
+
+
+def test_deleting_an_unknown_map_returns_404(client):
+    response = client.post("/maps/4242/delete")
+
+    assert response.status_code == 404
+    assert b"Map not found" in response.data

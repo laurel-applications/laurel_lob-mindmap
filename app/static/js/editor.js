@@ -19,6 +19,13 @@
   var BRANCH_TEXT_COLOR = "#333333";
   var LEAF_TEXT_COLOR = "#4A4A4A";
 
+  /* Where a new child of a node lands: the width of a node, the gap of the
+     layout and a little extra margin, and a vertical step under the children
+     the parent already has. The server applies the same rule, so the node
+     never jumps when the answer arrives. */
+  var NEW_NODE_DX = 300;
+  var NEW_NODE_DY = 44;
+
   var root = document.getElementById("editor");
   if (!root) { return; }
   var MAP_ID = parseInt(root.getAttribute("data-map-id"), 10);
@@ -29,11 +36,22 @@
   var layerNodes = document.getElementById("layer-nodes");
   var editorInput = document.getElementById("node-editor");
   var statusEl = document.getElementById("status");
+  var mapTitleEl = document.getElementById("map-title");
   var canvasWrap = document.getElementById("canvas-wrap");
   var nodeToolbar = document.getElementById("node-toolbar");
   var nodePanel = document.getElementById("node-panel");
   var layerRelations = document.getElementById("layer-relations");
   var selectionBox = document.getElementById("selection-box");
+  var commentList = document.getElementById("comment-list");
+  var commentEmpty = document.getElementById("comment-empty");
+  var commentForm = document.getElementById("comment-form");
+  var commentInput = document.getElementById("comment-input");
+  var commentStatus = document.getElementById("comment-status");
+  var commentsDrawer = document.getElementById("comments-drawer");
+  var commentsPanel = document.getElementById("comments-section");
+  var commentsToggle = document.getElementById("btn-toggle-comments");
+  var commentsClose = document.getElementById("btn-close-comments");
+  var commentCount = document.getElementById("comment-count");
 
   var state = {
     map: null,
@@ -44,6 +62,7 @@
     dom: new Map(),        // id -> {g, rect, text, badge, last}
     edges: new Map(),      // childId -> path element
     relations: new Map(),  // id -> path element (cross links)
+    comments: [],          // map comments, newest first
     selected: new Set(),
     activeId: null,        // the node the floating toolbar belongs to
     boxSelect: false,      // the Select box tool is armed
@@ -101,6 +120,26 @@
   /* ------------------------------------------------------------------ */
 
   var THEME_KEY = "mindmap-theme";
+  var GRID_KEY = "mindmap-grid";
+
+  function currentGrid() {
+    return svg.classList.contains("grid");
+  }
+
+  function setGrid(on) {
+    on = !!on;
+    svg.classList.toggle("grid", on);
+    try { localStorage.setItem(GRID_KEY, on ? "on" : "off"); } catch (e) { /* private mode */ }
+    var button = document.getElementById("btn-grid");
+    if (button) {
+      button.classList.toggle("active", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+
+  function storedGrid() {
+    try { return localStorage.getItem(GRID_KEY) === "on"; } catch (e) { return false; }
+  }
 
   function currentTheme() {
     return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
@@ -121,6 +160,156 @@
   }
 
   function setStatus(message) { if (statusEl) { statusEl.textContent = message; } }
+
+  /* ------------------------------------------------------------------ */
+  /* map comments                                                       */
+  /* ------------------------------------------------------------------ */
+
+  function formatCommentDate(value) {
+    if (!value) { return ""; }
+    var text = String(value).trim();
+    if (!text) { return ""; }
+    // The server stores naive UTC timestamps: mark them as UTC so the browser
+    // renders them in the local timezone.
+    if (!/([zZ]|[+-]\d\d:?\d\d)$/.test(text)) { text += "Z"; }
+    var date = new Date(text);
+    if (isNaN(date.getTime())) { return String(value); }
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        year: "numeric", month: "short", day: "numeric",
+        hour: "2-digit", minute: "2-digit"
+      }).format(date);
+    } catch (e) {
+      return date.toLocaleString();
+    }
+  }
+
+  function setCommentStatus(message, isError) {
+    if (!commentStatus) { return; }
+    commentStatus.textContent = message || "";
+    commentStatus.classList.toggle("error", !!isError);
+  }
+
+  /* The drawer lives on its own, on the right of the editor: it starts
+     closed and the handle on the far right opens it. */
+  function isCommentsOpen() {
+    return !!(commentsDrawer && !commentsDrawer.hidden);
+  }
+
+  function setCommentsOpen(open) {
+    open = !!open;
+    if (commentsDrawer) { commentsDrawer.hidden = !open; }
+    if (commentsPanel) { commentsPanel.hidden = !open; }
+    if (commentsToggle) {
+      commentsToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      commentsToggle.classList.toggle("active", open);
+    }
+  }
+
+  function updateCommentCount() {
+    if (!commentCount) { return; }
+    var count = (state.comments || []).length;
+    commentCount.textContent = String(count);
+    commentCount.setAttribute("title", count === 1 ? "1 comment" : count + " comments");
+  }
+
+  function renderComments() {
+    if (!commentList) { return; }
+    while (commentList.firstChild) { commentList.removeChild(commentList.firstChild); }
+    var comments = state.comments || [];
+    if (commentEmpty) { commentEmpty.hidden = comments.length > 0; }
+    updateCommentCount();
+    comments.forEach(function (comment) {
+      var item = document.createElement("li");
+      item.className = "comment-item";
+      item.setAttribute("data-comment-id", String(comment.id));
+      var text = document.createElement("p");
+      text.className = "comment-text";
+      text.textContent = comment.description;
+      var meta = document.createElement("div");
+      meta.className = "comment-meta";
+      var time = document.createElement("time");
+      time.className = "comment-time";
+      if (comment.created_at) { time.setAttribute("datetime", comment.created_at); }
+      time.textContent = formatCommentDate(comment.created_at);
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "comment-delete";
+      remove.setAttribute("aria-label", "Delete comment");
+      remove.title = "Delete comment";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", function () { deleteComment(comment.id); });
+      meta.appendChild(time);
+      meta.appendChild(remove);
+      item.appendChild(text);
+      item.appendChild(meta);
+      commentList.appendChild(item);
+    });
+  }
+
+  function submitComment(event) {
+    if (event) { event.preventDefault(); }
+    if (!commentInput) { return; }
+    var description = commentInput.value.trim();
+    if (!description) {
+      setCommentStatus("Write a short reminder first.", true);
+      return;
+    }
+    setCommentStatus("Saving…", false);
+    api("POST", "/api/maps/" + MAP_ID + "/comments", { description: description })
+      .then(function (payload) {
+        applyServerState(payload);
+        commentInput.value = "";
+        setCommentStatus("Comment added", false);
+      })
+      .catch(function (err) { setCommentStatus(err.message, true); });
+  }
+
+  function deleteComment(commentId) {
+    // Deleting a comment cannot be undone: ask first.
+    if (!window.confirm("Delete this comment?")) { return; }
+    setCommentStatus("Deleting…", false);
+    api("DELETE", "/api/maps/" + MAP_ID + "/comments/" + commentId)
+      .then(function (payload) {
+        applyServerState(payload);
+        setCommentStatus("Comment deleted", false);
+      })
+      .catch(function (err) { setCommentStatus(err.message, true); });
+  }
+
+  if (commentForm) { commentForm.addEventListener("submit", submitComment); }
+  if (commentsToggle) {
+    commentsToggle.addEventListener("click", function () { setCommentsOpen(!isCommentsOpen()); });
+  }
+  if (commentsClose) {
+    commentsClose.addEventListener("click", function () { setCommentsOpen(false); });
+  }
+
+  var renamePending = false;
+
+  function renameMap() {
+    if (renamePending) { return; }
+    var current = (state.map && state.map.title) || (mapTitleEl ? mapTitleEl.textContent : "");
+    var response = window.prompt("Map title", current);
+    if (response === null) { return; }
+    var title = response.trim();
+    if (!title || title === String(current).trim()) { return; }
+    renamePending = true;
+    api("PATCH", "/api/maps/" + MAP_ID, { title: title })
+      .then(function (payload) {
+        var saved = (payload && payload.title) || title;
+        if (state.map) { state.map.title = saved; }
+        if (mapTitleEl) { mapTitleEl.textContent = saved; }
+        document.title = saved + " · Mind Map";
+        // The map title is not an undoable tree change: keep the snapshots on
+        // the new name so an undo never renames the map back.
+        state.undo.forEach(function (snap) { if (snap) { snap.title = saved; } });
+        state.redo.forEach(function (snap) { if (snap) { snap.title = saved; } });
+        setStatus("Map renamed");
+      })
+      .catch(function (err) { setStatus(err.message); })
+      .then(function () { renamePending = false; });
+  }
 
   function updateStatus() {
     if (!statusEl) { return; }
@@ -173,6 +362,10 @@
         pos_x: node.pos_x || 0,
         pos_y: node.pos_y || 0,
         pinned: !!node.pinned,
+        // The side and the vertical offset are part of the placement: an
+        // undo must not lose them.
+        side: node.side === undefined || node.side === null ? 0 : node.side,
+        y_offset: node.y_offset || 0,
         sort_order: node.sort_order || 0,
         // The task metadata travels with the tree: an undo must not wipe the
         // due date, the metric or the note of a node.
@@ -345,7 +538,7 @@
     // The blue rounded outline of the selected node. The nodes have no box of
     // their own, so the outline is an element of its own.
     var selection = svgEl("rect", {
-      "class": "selection", "rx": 6, "ry": 6, "fill": "none", "stroke-width": 2
+      "class": "selection", "rx": 6, "ry": 6, "fill": "none", "stroke-width": 2.6
     });
     // The blue round button that adds a child under the selected node.
     var addChild = svgEl("g", { "class": "add-child" });
@@ -395,6 +588,14 @@
   function updateNodeElement(entry, node, pos, info) {
     var last = entry.last;
     applyNodeTransform(entry, pos);
+
+    // The classes go first: the selected label is bold, and the bold glyphs
+    // must be measured before the outline is drawn. Otherwise a fresh click
+    // draws one outline and editing the same node redraws a wider one.
+    var cls = "node" + (state.selected.has(node.id) ? " selected" : "") +
+      (node.checked ? " checked" : "") +
+      (node.collapsed ? " collapsed" : "") + (state.draggingId === node.id ? " dragging-node" : "");
+    if (last.cls !== cls) { entry.g.setAttribute("class", cls); last.cls = cls; }
 
     // The label: one tspan per line. Every line starts at the anchor of the
     // label, so the text keeps its offset from the junction circle.
@@ -599,10 +800,6 @@
       entry.circle.setAttribute("display", "none");
       last.circle = false;
     }
-
-    var cls = "node" + (state.selected.has(node.id) ? " selected" : "") +
-      (node.collapsed ? " collapsed" : "") + (state.draggingId === node.id ? " dragging-node" : "");
-    if (last.cls !== cls) { entry.g.setAttribute("class", cls); last.cls = cls; }
   }
 
   function curvePath(x1, y1, x2, y2) {
@@ -784,6 +981,7 @@
       state.positions.set(parseInt(key, 10), positions[key]);
     });
     state.children = buildChildrenIndex();
+    state.comments = Array.isArray(payload.comments) ? payload.comments : [];
     // The map may say which node comes selected: the spec pre-selects one so
     // the outline, the round button and the toolbar show up right away.
     if (!state.preselected) {
@@ -795,6 +993,7 @@
         state.activeId = pre[pre.length - 1];
       }
     }
+    renderComments();
     syncDom();
   }
 
@@ -846,8 +1045,12 @@
     var parent = state.nodes.get(parentId);
     var parentPos = state.positions.get(parentId);
     var siblings = childrenOf(parentId);
+    // The new node goes to the side of the branch of its parent and lands
+    // under the children the parent already has. The server places it the
+    // same way, so it does not jump when the answer arrives.
+    var dir = parent ? directionOf(parent) : 1;
     var pos = parentPos
-      ? { x: parentPos.x + 270, y: parentPos.y + (siblings.length + 1) * 44 }
+      ? { x: parentPos.x + dir * NEW_NODE_DX, y: parentPos.y + (siblings.length + 1) * NEW_NODE_DY }
       : { x: 0, y: 0 };
     state.nodes.set(tempId, {
       id: tempId,
@@ -1898,6 +2101,9 @@
         });
         list.appendChild(button);
       }
+      item(node.checked ? "Quitar tachado" : "Tachar", function () {
+        patchNode(node.id, { checked: !node.checked });
+      });
       if (node.type === "task") {
         item(node.checked ? "Desmarcar como hecha" : "Marcar como hecha", function () {
           patchNode(node.id, { checked: !node.checked });
@@ -2166,6 +2372,17 @@
     });
   }
 
+  if (mapTitleEl) {
+    mapTitleEl.addEventListener("click", renameMap);
+    mapTitleEl.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+        event.preventDefault();
+        event.stopPropagation();
+        renameMap();
+      }
+    });
+  }
+
   on("btn-child", addChild);
   on("btn-sibling", addSibling);
   on("btn-delete", deleteSelected);
@@ -2204,7 +2421,7 @@
   });
   on("btn-fit", fit);
   on("btn-grid", function () {
-    svg.classList.toggle("grid");
+    setGrid(!currentGrid());
   });
   on("btn-export-json", function () {
     download("/api/maps/" + MAP_ID + "/export.json", (state.map ? state.map.title : "mindmap") + ".json");
@@ -2220,8 +2437,17 @@
     colorNode.addEventListener("change", function () { applyColor("color", colorNode.value); });
   }
 
+  function isTypingTarget(target) {
+    if (!target) { return false; }
+    var tag = target.tagName ? target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") { return true; }
+    return !!target.isContentEditable;
+  }
+
   document.addEventListener("keydown", function (event) {
     if (document.activeElement === editorInput) { return; }
+    // Typing in a form field must never trigger the map shortcuts.
+    if (isTypingTarget(event.target) || isTypingTarget(document.activeElement)) { return; }
     var meta = event.ctrlKey || event.metaKey;
     if (meta && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -2234,6 +2460,7 @@
     if (event.key === "Escape") {
       if (marquee) { cancelMarquee(); return; }
       if (state.boxSelect) { setBoxSelect(false); return; }
+      if (isCommentsOpen()) { setCommentsOpen(false); return; }
     }
     if (event.key === "Tab") { event.preventDefault(); addChild(); return; }
     if (event.key === "Enter") { event.preventDefault(); addSibling(); return; }
@@ -2271,6 +2498,8 @@
   };
 
   buildSwatches();
+  setGrid(storedGrid());
   setTheme(currentTheme());
+  setCommentsOpen(false);
   load().catch(function (err) { setStatus("Could not load map: " + err.message); });
 })();

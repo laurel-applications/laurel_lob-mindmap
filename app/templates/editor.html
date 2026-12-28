@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ mind_map.title }} · Mind Map{% endblock %}
 {% block header_extra %}
-<div class="map-name" id="map-title" data-map-id="{{ mind_map.id }}">{{ mind_map.title }}</div>
+<div class="map-name" id="map-title" data-map-id="{{ mind_map.id }}"
+       role="button" tabindex="0" title="Click to rename" aria-label="Rename map">{{ mind_map.title }}</div>
 {% endblock %}
 {% block content %}
 <main class="editor" id="editor" data-map-id="{{ mind_map.id }}">
@@ -67,7 +68,7 @@
         <button class="tool" id="btn-zoom-in" title="Zoom in">+</button>
         <button class="tool" id="btn-zoom-out" title="Zoom out">−</button>
         <button class="tool" id="btn-fit" title="Fit to view">Fit</button>
-        <button class="tool" id="btn-grid" title="Toggle grid">Grid</button>
+        <button class="tool" id="btn-grid" title="Toggle grid" aria-pressed="false">Grid</button>
         <button class="tool" id="btn-theme" title="Toggle dark mode">Dark</button>
       </div>
     </section>
@@ -90,6 +91,33 @@
       </div>
     </section>
   </aside>
+
+  <aside class="comments-drawer" id="comments-drawer" hidden aria-label="Map comments">
+    <div class="comments-drawer-header">
+      <h2 class="comments-drawer-title" id="comments-heading">Comments</h2>
+      <button type="button" class="comments-close" id="btn-close-comments"
+              title="Close comments" aria-label="Close comments">✕</button>
+    </div>
+    <section class="comments-section" id="comments-section" hidden aria-labelledby="comments-heading">
+      <form class="comment-form" id="comment-form">
+        <label class="sr-only" for="comment-input">Add a comment</label>
+        <textarea id="comment-input" name="description" rows="2" maxlength="500"
+                  placeholder="Brief reminder…" aria-label="Add a comment"></textarea>
+        <div class="comment-form-row">
+          <button class="tool" type="submit" id="btn-add-comment">Add</button>
+          <span class="comment-status" id="comment-status" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+      <p class="comment-empty" id="comment-empty">No comments yet.</p>
+      <ul class="comment-list" id="comment-list" aria-live="polite"></ul>
+    </section>
+  </aside>
+
+  <button type="button" class="comments-tab" id="btn-toggle-comments"
+          aria-expanded="false" aria-controls="comments-drawer" title="Comments">
+    <span class="comments-tab-label">Comments</span>
+    <span class="comments-tab-count" id="comment-count">0</span>
+  </button>
 </main>
 <script src="{{ url_for('static', filename='js/editor.js') }}"></script>
 {% endblock %}

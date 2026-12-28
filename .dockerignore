@@ -1,0 +1,29 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Tooling and version control
+.git/
+.gitignore
+.codegraph/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Local runtime (never in the image)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+.env
+instance/
+
+# Not needed to run the application
+tests/
+odd/

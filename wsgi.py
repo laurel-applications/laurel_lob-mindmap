@@ -12,13 +12,16 @@ from __future__ import annotations
 import os
 
 from app import create_app
+from app.config import seed_on_start
 from app.services import seed_mi_vida_if_empty
 
 app = create_app()
 
 # The bundled map is imported once, when the database is still empty.
-with app.app_context():
-    seed_mi_vida_if_empty()
+# SEED_ON_START=0 switches it off: the container never seeds on its own.
+if seed_on_start():
+    with app.app_context():
+        seed_mi_vida_if_empty()
 
 
 if __name__ == "__main__":

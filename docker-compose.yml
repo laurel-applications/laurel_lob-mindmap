@@ -1,0 +1,14 @@
+# The mind map application.
+#
+# The configuration lives in a local .env file (see .env.example): it holds
+# the database credentials and it is never committed. The service holds no
+# inline value: every key arrives through the environment file.
+services:
+  mindmap:
+    build: .
+    image: lob-mindmap:latest
+    env_file:
+      - .env
+    ports:
+      - "8080:80"
+    restart: unless-stopped

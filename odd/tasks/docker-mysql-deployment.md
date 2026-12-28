@@ -146,3 +146,28 @@ node --check app/static/js/editor.js
 ## Progress
 
 - 2026-12-26: requested by the user. Implementation pending.
+- 2026-12-28: the deployment was built and validated against a real MySQL
+  8.4 container, and two defects were found and fixed:
+  - **CrashLoopBackOff on a fresh database.** The gunicorn workers loaded
+    the application at the same time and each of them ran `create_all()`
+    (DDL) at the same time. MySQL refuses that with the error 1684
+    ("Table 'mindmaps'.'nodes' was skipped since its definition is being
+    modified by concurrent DDL statement") and the worker never boots.
+    Reproduced locally and fixed by two changes: the application **never
+    migrates the database on its own** (the migration is a deliberate
+    command: `flask create-schema` or `docker/create_schema.py`), and the
+    migration itself retries when it meets the concurrent DDL error.
+  - **Errors disappeared without a trace.** Every error is now mapped
+    globally: the traceback goes to the log with an id, the API answers
+    with JSON (`error`, `status`, `id`) and the pages answer with an error
+    page that shows the same id.
+- 2026-12-28: verification against a real MySQL 8.4 container:
+  - the image builds and the container starts **healthy** against an empty
+    database (no DDL at boot, so no crash);
+  - a request without the tables answers 500 and the log shows
+    `ERROR app: Unhandled error [985e1f4b] on GET /: (pymysql.err.ProgrammingError)
+    (1146, "Table 'mindmaps.mind_maps' doesn't exist")` with the traceback;
+  - `docker run ... python docker/create_schema.py` -> "the schema of the
+    database is ready", and the index answers 200;
+  - `mysql ... < sql/seed.sql` applies the *Mi vida* map (1 map, 47 nodes,
+    utf8mb4) and the index served from MySQL shows `Mi vida · 47 nodes`.

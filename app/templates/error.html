@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Error {{ status }} · Mind Map{% endblock %}
+{% block content %}
+<main class="page">
+  <section class="card">
+    <h1>Error {{ status }}</h1>
+    <p class="empty">{{ message }}</p>
+    {% if error_id %}
+    <p class="empty">The error was written to the log of the server with the id <code>{{ error_id }}</code>.</p>
+    {% endif %}
+    <a class="primary button-link" href="{{ url_for('views.index') }}">Back to your maps</a>
+  </section>
+</main>
+{% endblock %}

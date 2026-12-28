@@ -49,10 +49,12 @@ deploy it.
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 
-.venv/bin/python wsgi.py          # http://127.0.0.1:5000
+.venv/bin/flask --app wsgi create-schema   # the manual migration
+.venv/bin/python wsgi.py                   # http://127.0.0.1:5000
 ```
 
-The database file (`mindmap.db`) is created automatically on first run.
+The database file (`mindmap.db`) is created by that first command: the
+application never migrates a database on its own.
 
 ## Accessing it from another device (tablet, phone)
 
@@ -166,14 +168,28 @@ also honoured (the URL is built from them, with the password URL-encoded);
 
 ### The schema and the data
 
-The **schema is created by the application**: `create_all()` runs when the
-container starts, so the database only has to exist.
+**The schema is migrated by hand.** The application never changes the shape of
+the database on its own: a server that runs DDL on every boot is a production
+accident waiting to happen (and with several workers it is also a race that
+MySQL refuses with the error 1684). The migration is one deliberate command:
+
+```bash
+# inside the container
+docker run --rm --network <network> \
+    -e DATABASE_URL='mysql+pymysql://<user>:<password>@<host>:3306/<database>?charset=utf8mb4' \
+    lob-mindmap:latest python docker/create_schema.py
+
+# or from the repository
+.venv/bin/flask --app wsgi create-schema
+```
+
+The database itself only has to exist:
 
 ```sql
 CREATE DATABASE mindmap CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-The **data is seeded by hand**: the container never seeds on its own
+The **data is seeded by hand** too: the container never seeds on its own
 (`SEED_ON_START=0`), so the database stays empty until the SQL file that
 ships with the repository is applied:
 
@@ -193,6 +209,19 @@ from the code. Regenerate it after a schema change:
 
 `APP_PASSWORD` locks the instance behind a basic authentication (the user is
 `user`). Put it in the `.env` file next to the database keys.
+
+### Errors in the logs
+
+Every error is mapped globally and written to the log with its traceback, so
+nothing disappears without a trace:
+
+```bash
+docker logs -f <container>
+```
+
+The API answers with JSON (`error`, `status` and an `id`), the pages answer
+with an error page that shows the same `id`: the id is in the log line, so the
+error in the browser can be found in the log at once.
 
 ### Notes
 
